@@ -15,7 +15,7 @@
 
 If you use these tools in your research or consulting, we ask you please cite the following:
 
-> Vantassel, J. P. and Bhochhibhoya, S. (2025). “Advancing Subsurface Simulation with ModGen2D: An Open-Source Python Package for the Stochastic Generation of Complex Geologic Models.” ____. [In-Review]
+> Bhochhibhoya, S. and Vantassel, J. P. (2026). “Advancing Subsurface Simulation with ModGen2D: An Open-Source Python Package for the Stochastic Generation of Complex Geologic Models.” GeoRisk. [In-Review]
 
 ## Getting Started
 
