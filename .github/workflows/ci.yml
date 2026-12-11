@@ -2,8 +2,9 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, release-cleanup]
   pull_request:
+    branches: [main]
 
 permissions:
   contents: read
@@ -38,3 +39,27 @@ jobs:
           python -m pip install build twine
           python -m build
           python -m twine check --strict dist/*
+  
+  lint:
+    name: Python lint (Ruff)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install Ruff
+        run: python -m pip install ruff
+      - name: Check critical Python errors
+        run: ruff check --select E9,F63,F7,F82 modgen2d test
+
+  markdown:
+    name: Markdown lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check Markdown
+        uses: DavidAnson/markdownlint-cli2-action@v19
+        with:
+          globs: 'README.md'
+
