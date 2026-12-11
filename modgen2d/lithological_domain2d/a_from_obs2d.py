@@ -1,7 +1,6 @@
-# This file is part of modgen2d a Python package for ...
-# Copyright (C) XXXX Joseph P. Vantassel (joseph.p.vantassel@gmail.com)
-#
-# LICENSE
+# This file is part of ModGen2D, a Python package for 2D subsurface model generation.
+# Copyright (C) 2025 Joseph P. Vantassel (joseph.p.vantassel@gmail.com)
+# SPDX-License-Identifier: GPL-3.0-only
 
 """Define a 2D lithological domain derived from obstruction (utility) data."""
                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        
@@ -105,7 +104,7 @@ class LithologicalDomain2DFromObstruction2D(LithologicalDomain2DReadOnly):
                 
         # Get y_shift_from_surfaceBoundaryConfig
         y_shift_for_surface_adj = self._get_y_shift_adjusted_for_surface(shift_ref2d_to_xy)
-        shift_ref2d_to_xy[1]+=y_shift_for_surface_adj
+        shift_ref2d_to_xy[1] = (shift_ref2d_to_xy[1] + y_shift_for_surface_adj).item()
         
         # Get Lithological Matrix from obstacle
         X, Z = np.meshgrid(self.domain.x_centers, self.domain.z_centers, indexing='ij')

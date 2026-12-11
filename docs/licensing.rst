@@ -1,6 +1,8 @@
 Licensing Information
 =====================
 
-modgen2d is distributed under the MIT License.
+ModGen2D is distributed under the GNU General Public License version 3
+only (``GPL-3.0-only``).
 
-See the LICENSE file for details.
+See the :download:`license text <../LICENSE.txt>` for the terms and
+copyright notice.

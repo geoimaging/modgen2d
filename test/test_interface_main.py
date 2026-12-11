@@ -1,7 +1,6 @@
-# This file is part of <PROJECT> a Python package for <DESCRIPTION>
-# Copyright (C) XXXX Joseph P. Vantassel (joseph.p.vantassel@gmail.com)
-#
-# LICENSE
+# This file is part of ModGen2D, a Python package for 2D subsurface model generation.
+# Copyright (C) 2025 Joseph P. Vantassel (joseph.p.vantassel@gmail.com)
+# SPDX-License-Identifier: GPL-3.0-only
 
 "Create basic sanity checks for project."
 
@@ -94,6 +93,34 @@ class TestDiscretizedInterfaces2D(TestCase):
         overlap, _ = self.interfaces.check_if_overlapping_interfaces()
         self.assertFalse(overlap)
         self.assertTrue(np.all(np.diff(self.interfaces.interfaces_matrix, axis=1) >= 0))
+
+    def test_replace_top_surface_erode(self):
+        soil_depths = np.tile([0, 1, 2], (7, 1))
+        self.interfaces.set_interfaces_matrix(soil_depths.copy())
+        self.interfaces.lock_interfaces()
+
+        surface = DiscretizedInterfaces2D(
+            self.domain, n_soil_layers=1, generate_surface=True,
+        )
+        surface_depths = np.array([0.0, 0.5, 1.5, 2.5, 1.0, 0.25, 0.0])[:, None]
+        surface.set_interfaces_matrix(surface_depths.copy())
+        surface.lock_interfaces()
+
+        eroded = self.interfaces.replace_top_surface(surface, method="erode")
+
+        expected = np.array([
+            [0.0, 1.0, 2.0],
+            [0.5, 1.0, 2.0],
+            [1.5, 1.5, 2.0],
+            [2.5, 2.5, 2.5],
+            [1.0, 1.0, 2.0],
+            [0.25, 1.0, 2.0],
+            [0.0, 1.0, 2.0],
+        ])
+        np.testing.assert_array_equal(eroded.interfaces_matrix, expected)
+        np.testing.assert_array_equal(self.interfaces.interfaces_matrix, soil_depths)
+        np.testing.assert_array_equal(surface.interfaces_matrix, surface_depths)
+        self.assertTrue(eroded._locked)
 
     def test_adjust_surface_top_to_zero(self):
         mat = np.array([

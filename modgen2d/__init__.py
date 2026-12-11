@@ -1,7 +1,6 @@
-# This file is part of modgen2d, a Python package for 2D subsurface model generation.
-# Copyright (C) XXXX Joseph P. Vantassel (joseph.p.vantassel@gmail.com)
-#
-# LICENSE
+# This file is part of ModGen2D, a Python package for 2D subsurface model generation.
+# Copyright (C) 2025 Joseph P. Vantassel (joseph.p.vantassel@gmail.com)
+# SPDX-License-Identifier: GPL-3.0-only
 
 """Import modules into the modgen2d namespace."""
 

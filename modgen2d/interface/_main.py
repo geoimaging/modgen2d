@@ -227,8 +227,9 @@ class DiscretizedInterfaces2D(DiscretizedInterfaces2DReadOnly):
             if self._ref_x is not None:
                 warnings.warn("Performing erosion in replace_top_surface might impact the depths_constraint (if equivalent or manual depth updater was used.)")
             
-            # Perform eroding            
-            new_interface_matrix[:,0] = surf_interface_matrix[:,0]
+            new_interface_matrix = np.concatenate(
+                (surf_interface_matrix, self_interface_matrix[:, 1:]), axis=1
+            )
             
         else: #'pile'
             # Preserve the ref_x value's 1D profile if not None

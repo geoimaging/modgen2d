@@ -1,40 +1,86 @@
-# _ModGen2D_ - Stochastic Generation of Complex Geologic Models.
+# ModGen2D
 
-> Sanish Bhochhibhoya and Joseph P. Vantassel [jpvantassel.com](https://www.jpvantassel.com/)
+ModGen2D generates two-dimensional subsurface models for geotechnical and
+geophysical applications. It supports rough interfaces, layered lithological
+domains, embedded utilities, and spatially correlated material properties.
 
-## Table of Contents
+## Installation
 
--   [About _ModGen2D_](#about-modgen2d)
--   [Getting Started](#getting-started)
-    - [Installation Guide for _ModGen2D_](#installation-guide-for-modgen2d)
-    - [Using _ModGen2D_](#using-modgen2d)
-    - [Provided Examples in `examples` directory.](#provided-examples-in-example-directory)
+ModGen2D requires Python 3.11 or later. Use Python 3.11 through 3.14 for
+a wheel-based installation. On Windows with Python 3.15, `h5py` currently
+requires a source build with HDF5 development libraries.
 
+Obstruction placement raises an error with NumPy 2.4 and later because
+those versions reject an implicit array-to-scalar conversion.
 
-## About _ModGen2D_
+Once ModGen2D v1.0.0 is published to PyPI, run the following command.
 
-If you use these tools in your research or consulting, we ask you please cite the following:
+```bash
+python -m pip install modgen2d
+```
 
-> Bhochhibhoya, S. and Vantassel, J. P. (2026). “Advancing Subsurface Simulation with ModGen2D: An Open-Source Python Package for the Stochastic Generation of Complex Geologic Models.” GeoRisk. [In-Review]
+To install from the GitHub repository, clone it and run pip from the repository root.
 
-## Getting Started
+```bash
+git clone https://github.com/geoimaging/modgen2d.git
+cd modgen2d
+python -m pip install .
+```
 
-### Installation Guide for _ModGen2D_
+## Quick start
 
-1. Ensure Python is Installed.\
-   Verify that Python version 3.11 or later is installed on your system. If not, please follow the detailed installation instructions provided [here](https://jpvantassel.github.io/python3-course/#/intro/installing_python).
+Generate a rough surface and two subsurface interfaces on a small grid. The
+seed makes the uniform roughness reproducible.
 
-2. Download the Repository.\
-Install using 'pip install modgen2d'. You can also obtain a local copy of the ModGen2D repository, either by downloading the repository as a .zip file and extracting its contents, or cloning the repository via Git.
+```python
+import numpy as np
 
-### Using _ModGen2D_
+from modgen2d import DiscretizedDomain2D
+from modgen2d.interface import DiscretizedInterfaces2D
+from modgen2d.interface.depth_updaters import EquidistantDepthUpdater
+from modgen2d.interface.rough_interface_generator import UniformInterfaceGen
 
-1.  Launch the Notebooks.\
-..
+domain = DiscretizedDomain2D(span_x=5, span_z=4, dx=1, dz=1)
+interfaces = DiscretizedInterfaces2D(
+    domain, n_soil_layers=3, generate_surface=True, rng=np.random.default_rng(2)
+)
+generator = UniformInterfaceGen(
+    max_dz_per_unit_length=0.2,
+    generate_surface=True,
+    roughness_multipliers=[1, 1, 1],
+)
+interfaces.apply(generator).apply(EquidistantDepthUpdater())
+print(interfaces.interfaces_matrix.shape)  # (7, 3)
+```
 
-3. Explore the Notebooks.\
+For class and method details, see the [API reference and documentation](https://modgen2d.readthedocs.io/en/latest/).
 
+## Example notebooks
 
+Install JupyterLab in the same Python environment with `python -m pip install jupyterlab`.
+Run `jupyter lab` from the directory of the example you want to open so its
+helper modules and relative paths resolve.
 
-### Provided Examples in `example` directory.
+1. **Undrained shear strength.** Generate individual and batch geotechnical
+   models, export them to HDF5, and reload generated models in `load_models.ipynb`.
+   [Example 1 notebooks](https://github.com/geoimaging/modgen2d/tree/main/examples/example1_undrained_shear_strength)
+2. **Ground-penetrating radar.** Generate electromagnetic models with
+   conductivity and dielectric properties drawn using a bivariate generator.
+   The notebooks cover a detailed model and batch generation.
+   [Example 2 notebooks](https://github.com/geoimaging/modgen2d/tree/main/examples/example2_electromagnetic_model_GPR)
+3. **Large-scale geology.** Generate a larger geologic section with spatially
+   correlated shear-wave velocity. Its helper module also requires `fbm`,
+   which you can install with `python -m pip install fbm`.
+   [Example 3 notebook](https://github.com/geoimaging/modgen2d/tree/main/examples/example3_large_geology)
 
+## Citation
+
+If you use ModGen2D in research or consulting, please cite the companion manuscript.
+
+> Bhochhibhoya, S. and Vantassel, J. P. (2026). “Advancing Subsurface Simulation
+> with ModGen2D: An Open-Source Python Package for the Stochastic Generation of
+> Complex Geologic Models.” Manuscript under review at GeoRisk.
+
+## License
+
+ModGen2D is distributed under GPL-3.0-only. [License text](https://github.com/geoimaging/modgen2d/blob/main/LICENSE.txt)
