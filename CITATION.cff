@@ -1,0 +1,18 @@
+cff-version: 1.2.0
+message: "If you use ModGen2D, please cite this software and its accompanying paper."
+type: software
+title: "ModGen2D: Stochastic Generation of Complex Two-Dimensional Subsurface Geologic Models"
+authors:
+  - family-names: Bhochhibhoya
+    given-names: Sanish
+  - family-names: Vantassel
+    given-names: Joseph P.
+version: 1.0.0
+repository-code: "https://github.com/geoimaging/modgen2d"
+url: "https://github.com/geoimaging/modgen2d"
+license: GPL-3.0-only
+keywords:
+  - geotechnical engineering
+  - subsurface modeling
+  - stochastic simulation
+  - geology
