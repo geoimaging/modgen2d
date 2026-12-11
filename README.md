@@ -77,6 +77,12 @@ helper modules and relative paths resolve.
 
 If you use ModGen2D in research or consulting, please cite the companion manuscript.
 
+**Software DOI (all versions):**
+<https://doi.org/10.5281/zenodo.25102033>
+
+**Archived v1.0.0 release:**
+<https://doi.org/10.5281/zenodo.25102034>
+
 > Bhochhibhoya, S. and Vantassel, J. P. (2026). “Advancing Subsurface Simulation
 > with ModGen2D: An Open-Source Python Package for the Stochastic Generation of
 > Complex Geologic Models.” Manuscript under review at GeoRisk.
