@@ -51,7 +51,7 @@ jobs:
       - name: Install Ruff
         run: python -m pip install ruff
       - name: Check critical Python errors
-        run: ruff check --select E9,F63,F7,F82 modgen2d test
+        run: ruff check .
 
   markdown:
     name: Markdown lint
