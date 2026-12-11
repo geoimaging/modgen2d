@@ -1,7 +1,6 @@
-# This file is part of geomodgen3d a Python package for 3D model generation.
-# Copyright (C) 2025 Bhochhibhoya S. and Vantassel, J.P. (joseph.p.vantassel@gmail.com)
-#
-# LICENSE
+# This file is part of ModGen2D, a Python package for 2D subsurface model generation.
+# Copyright (C) 2025 Sanish Bhochhibhoya and Joseph P. Vantassel (joseph.p.vantassel@gmail.com)
+# SPDX-License-Identifier: GPL-3.0-only
 
 import h5py, warnings
 import numpy as np

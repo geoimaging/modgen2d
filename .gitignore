@@ -1,21 +1,24 @@
 # Files
 *.egg-info
-*.pyc
+*.py[cod]
 *.tmp_profiler_run
+.coverage
+.coverage.*
 .vscode
 
 
 # Folders
 .ipynb_checkpoints
 __pycache__
-dist
-build
+.pytest_cache/
+htmlcov/
+dist/
+build/
+.venv/
 mutation_report
 .tox
 scratch
 env
-test/.coverage
-test/htmlcov
 docs/html
 chishiki_ai_project
 docs/_build

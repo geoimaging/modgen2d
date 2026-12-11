@@ -3,7 +3,7 @@ spatial_simulator2d
 
 .. currentmodule:: modgen2d.spatial_simulator2d
 
-.. autoclass:: SpatialSimulator2D
+.. autoclass:: SpatialSimulator2DAbstract
    :members:
    :undoc-members:
    :show-inheritance:
@@ -14,6 +14,11 @@ spatial_simulator2d
    :show-inheritance:
 
 .. autoclass:: CovarianceDecompositionSimulator
+   :members:
+   :undoc-members:
+   :show-inheritance:
+
+.. autoclass:: GSToolsSimulator
    :members:
    :undoc-members:
    :show-inheritance:
