@@ -104,7 +104,7 @@ class LithologicalDomain2DFromObstruction2D(LithologicalDomain2DReadOnly):
                 
         # Get y_shift_from_surfaceBoundaryConfig
         y_shift_for_surface_adj = self._get_y_shift_adjusted_for_surface(shift_ref2d_to_xy)
-        shift_ref2d_to_xy[1]+=y_shift_for_surface_adj
+        shift_ref2d_to_xy[1] = (shift_ref2d_to_xy[1] + y_shift_for_surface_adj).item()
         
         # Get Lithological Matrix from obstacle
         X, Z = np.meshgrid(self.domain.x_centers, self.domain.z_centers, indexing='ij')

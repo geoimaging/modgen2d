@@ -57,6 +57,25 @@ class TestLithologicalDomain2DFromObstruction2D(TestCase):
         self.assertIn("U_1", np.unique(obs_lit.lithological_matrix))
         self.assertEqual(len(obs_lit.obstruction2d_dict_list), 1)
 
+    def test_add_obstruction2D_applies_interpolated_surface_shift(self):
+        interface = DiscretizedInterfaces2D(
+            self.domain, n_soil_layers=3, generate_surface=True,
+        )
+        x_centers = self.domain.get_interface_x_centers
+        interfaces_matrix = np.tile([0.0, 2.5, 3.5], (x_centers.size, 1))
+        interfaces_matrix[:, 0] = 1.0 + 0.25 * x_centers
+        interface.set_interfaces_matrix(interfaces_matrix)
+        GlobalSoilInterfaceConfig.set_soil_interface(interface, force_set=True)
+
+        obs_lit = LithologicalDomain2DFromObstruction2D(self.domain, "utils")
+        obs_lit.add_obstruction2D(self.obs, [1.0, 0.75], "U")
+
+        shift = obs_lit.obstruction2d_dict_list[0]["shift_ref2d_to_xy"]
+        np.testing.assert_array_equal(shift, [1.0, 2.0])
+        expected = np.full(self.domain.shape, "X", dtype="<U3")
+        expected[1:3, 2:4] = "U_1"
+        np.testing.assert_array_equal(obs_lit.lithological_matrix, expected)
+
     def test_add_obstruction2D_def_feature(self):
         obs_lit = LithologicalDomain2DFromObstruction2D(self.domain, "def_obs")
         obs_lit.add_obstruction2D(self.obs, [1.0, 1.0], "U")
