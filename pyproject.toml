@@ -47,6 +47,11 @@ Documentation = "https://modgen2d.readthedocs.io/en/latest/"
 include = ["modgen2d", "modgen2d.*"]
 namespaces = false
 
+[tool.pytest.ini_options]
+testpaths = ["test"]
+# Keep pytest's default exclusions and skip local scratch checkouts.
+norecursedirs = ["*.egg", ".*", "_darcs", "build", "CVS", "dist", "node_modules", "venv", "{arch}", "scratch"]
+
 [tool.ruff]
 include = ["modgen2d/**/*.py", "test/**/*.py", "examples/example*/*.py"]
 

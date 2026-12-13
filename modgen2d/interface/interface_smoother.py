@@ -103,8 +103,8 @@ class SavGol2DSmoother(AbstractSmoother):
             return depths.copy()
         if self._adaptive_window:
             window = min(window, point_count if point_count % 2 else point_count - 1)
-            # if window <= order:
-            #     return depths.copy()
+            if window <= order:
+                return depths.copy()
         if window > point_count:
             raise ValueError(f"filter_window_length {window} exceeds {point_count} interface points.")
         if window <= order:

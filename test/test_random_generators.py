@@ -4,6 +4,8 @@
 
 "Create basic sanity checks for project."
 
+from decimal import Decimal
+
 import numpy as np
 from .testing_tools import unittest, TestCase
 from modgen2d import random_generators
@@ -25,10 +27,59 @@ class TestDomain2D(TestCase):
     def test_constant_invalid(self):
         with self.assertRaises(ValueError):
             random_generators.Constant(None)
-        with self.assertRaises(ValueError):
-            random_generators.Constant(float('nan'))
-        with self.assertRaises(ValueError):
-            random_generators.Constant(np.nan)
+        for value in (float('nan'), np.inf, -np.inf, np.float32('nan'), np.float32('inf'),
+                      np.clongdouble(complex(1, np.inf)), Decimal('NaN'), Decimal('Infinity'),
+                      np.array(np.inf)):
+            with self.subTest(value=value), self.assertRaisesRegex(ValueError, "finite"):
+                random_generators.Constant(value)
+
+    def test_constant_preserves_finite_values_and_labels_without_drawing(self):
+        for value in ("sand", np.float32(1.5), 10**400, Decimal('1e400'), 1 + 2j):
+            with self.subTest(value=value):
+                distribution = random_generators.Constant(value, rng=self.rng)
+                self.assertEqual(distribution.generate(), value)
+                np.testing.assert_array_equal(distribution.generate((2, 2)), [[value, value]] * 2)
+        expected_rng = np.random.default_rng(self.seed)
+        self.assertEqual(self.rng.integers(1000), expected_rng.integers(1000))
+
+    def test_rng_defaults_to_a_new_generator_and_retains_supplied_generator(self):
+        self.assertIsInstance(random_generators.Constant(5).rng, np.random.Generator)
+        self.assertIsNot(random_generators.Constant(5).rng, random_generators.Constant(5).rng)
+        rng = np.random.Generator(np.random.Philox(self.seed))
+        self.assertIs(random_generators.Uniform(0, 1, rng=rng).rng, rng)
+
+    def test_invalid_rng_is_rejected_at_construction(self):
+        for factory, args in (
+            (random_generators.Constant, (5,)),
+            (random_generators.Uniform, (0, 1)),
+            (random_generators.LogUniform, (1, 2)),
+            (random_generators.Normal, (0, 1)),
+            (random_generators.DiscreteChoice, ([0, 1],)),
+        ):
+            for rng in (0, False, object(), np.random.RandomState(self.seed), np.random.PCG64()):
+                with self.subTest(factory=factory, rng=rng), self.assertRaisesRegex(TypeError, "rng must be"):
+                    factory(*args, rng=rng)
+
+    def test_fixed_seed_samples_and_next_draw_match_numpy(self):
+        categories = [1, 2, 3]
+        cases = (
+            (random_generators.Uniform, (-2.5, 7.0), lambda rng, size: rng.uniform(-2.5, 7.0, size=size)),
+            (random_generators.LogUniform, (0.1, 100), lambda rng, size: 10 ** rng.uniform(-1, 2, size=size)),
+            (random_generators.Normal, (-2.0, 3.5), lambda rng, size: rng.normal(-2.0, 3.5, size=size)),
+            (random_generators.Normal, (2.0, 0), lambda rng, size: rng.normal(2.0, 0, size=size)),
+            (random_generators.DiscreteChoice, (categories, [0.0, 0.25, 0.75]),
+             lambda rng, size: rng.choice(categories, size=size, p=[0.0, 0.25, 0.75])),
+            (random_generators.DiscreteChoice, (categories,),
+             lambda rng, size: rng.choice(categories, size=size, p=[1 / 3] * 3)),
+        )
+        for factory, args, sample in cases:
+            with self.subTest(factory=factory, args=args):
+                rng = np.random.default_rng(self.seed)
+                reference = np.random.default_rng(self.seed)
+                distribution = factory(*args, rng=rng)
+                self.assertEqual(distribution.generate(), sample(reference, (1,))[0])
+                self.assertArrayEqual(distribution.generate((4, 5)), sample(reference, (4, 5)).astype(object))
+                self.assertEqual(rng.integers(1000), reference.integers(1000))
 
     def test_uniform(self):
         low, high = 1.0, 3.0
@@ -43,8 +94,11 @@ class TestDomain2D(TestCase):
     def test_uniform_invalid(self):
         self.assertRaises(ValueError, random_generators.Uniform, 5, 2)
         self.assertRaises(TypeError, random_generators.Uniform, 'a', 2)
+        self.assertRaises(TypeError, random_generators.Uniform, 2, 'a')
         self.assertRaises(ValueError, random_generators.Uniform, np.nan, 2)
         self.assertRaises(ValueError, random_generators.Uniform, 2,  np.nan)
+        self.assertRaises(ValueError, random_generators.Uniform, 2, np.inf)
+        self.assertRaises(ValueError, random_generators.Uniform, -1e308, 1e308)
     
     def test_loguniform_generate(self):
         lu = random_generators.LogUniform(1, 10, rng=self.rng)
@@ -79,10 +133,17 @@ class TestDomain2D(TestCase):
         self.assertRaises(TypeError, random_generators.Normal, 0, 'a')
         self.assertRaises(ValueError, random_generators.Normal, np.nan, 2)
         self.assertRaises(ValueError, random_generators.Normal, 2, np.nan)
+        self.assertRaises(ValueError, random_generators.Normal, 2, -1)
+        self.assertRaises(ValueError, random_generators.Normal, 2, np.inf)
+
+    def test_normal_rejects_nonfinite_samples_from_extreme_parameters(self):
+        distribution = random_generators.Normal(1e308, 1e308, rng=self.rng)
+        with self.assertRaisesRegex(ValueError, "sampling produced nonfinite"):
+            distribution.generate(10)
         
         
     def test_discrete_choice_generate(self):
-        x = ['a', '2', 'c'] #allowed as nupy upcast is used. 2 treated as '2'
+        x = ['a', '2', 'c']
         p = [0.2, 0.3, 0.5]
         d = random_generators.DiscreteChoice(x, p, rng=self.rng)
         self.assertArrayEqual(d.x, x)
@@ -126,6 +187,25 @@ class TestDomain2D(TestCase):
         p = [1]  # does not sum to 1
         with self.assertRaises(TypeError):
             random_generators.DiscreteChoice(x, p)
+
+        for probabilities in ([-0.1, 1.1], [np.inf, 0.0], [0.0, 0.0], [[0.5, 0.5]], [0.5, 0.5000001]):
+            with self.subTest(probabilities=probabilities), self.assertRaises(ValueError):
+                random_generators.DiscreteChoice(x, probabilities)
+
+    def test_discrete_choice_normalizes_roundoff_in_probability_total(self):
+        categories = [1, 2]
+        weights = np.array([0.25, 0.750000001])
+        distribution = random_generators.DiscreteChoice(categories, weights, rng=self.rng)
+        expected_weights = weights / weights.sum()
+        self.assertArrayEqual(distribution.p, expected_weights)
+        expected = np.random.default_rng(self.seed).choice(categories, size=100, p=expected_weights)
+        self.assertArrayEqual(distribution.generate(100), expected.astype(object))
+
+    def test_discrete_choice_supports_finite_complex_categories(self):
+        distribution = random_generators.DiscreteChoice([1 + 2j, 2 + 3j], [0, 1], rng=self.rng)
+        self.assertEqual(distribution.generate(), 2 + 3j)
+        with self.assertRaisesRegex(ValueError, "categories must be finite"):
+            random_generators.DiscreteChoice([complex(np.inf, 0)])
 
 if __name__ == "__main__":
     unittest.main()
