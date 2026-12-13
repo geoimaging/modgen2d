@@ -43,7 +43,6 @@ __all__ = [
     "MainProperty",
     "PropertyDistribution",
     "Obstruction2D",
-    "spatial_simulator2d_abstract",
     "spatial_simulator2d",
     "load_dict_from_hdf5",
     "read_hdf5_file",

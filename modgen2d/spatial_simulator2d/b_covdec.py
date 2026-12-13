@@ -28,18 +28,14 @@ class CovarianceDecompositionSimulator(SpatialSimulator2DAbstract):
             "theta_x": theta_x,
             "theta_z": theta_z,
         }.items():
-            if (
-                isinstance(value, (bool, np.bool_))
-                or not isinstance(value, (int, float, np.number))
+            if isinstance(value, (bool, np.bool_)) or not isinstance(
+                value, (int, float, np.integer, np.floating)
             ):
                 raise TypeError(
                     f"{name} must be a numeric scalar."
                 )
-        
             if not np.isfinite(value) or value <= 0:
-                raise ValueError(
-                    f"{name} must be finite and greater than zero."
-                )
+                raise ValueError(f"{name} must be finite and greater than zero.")
             
         params = {'theta_x': theta_x,
                   'theta_z': theta_z,
@@ -53,7 +49,7 @@ class CovarianceDecompositionSimulator(SpatialSimulator2DAbstract):
         where R is the correlation matrix determined by theta_x/theta_z.
         Returns L such that C = L @ L.T
         """
-        pts = self.check_points(points)
+        pts = self.check_points(points).astype(float, copy=False)
         
         x = pts[:, 0][:, None]  # (N,1)
         z = pts[:, 1][:, None]  # (N,1)
@@ -75,10 +71,9 @@ class CovarianceDecompositionSimulator(SpatialSimulator2DAbstract):
 
     def simulate(self, points, mean=0, sigma=1):
         """
-        mean : float or sequence of 2 floats, default=0
-            mean = a_m + b_m*z
-            - If scalar → use this mean value for the entire field. b_m = 0
-            - If sequence of 2 numbers → [a_m, b_m]
+        mean : float or sequence of float, default 0
+            Constant mean or the two values ``[a_m, b_m]`` for
+            ``a_m + b_m * z``.
             
         sigma : float
             Standard deviation scaling for the field.
@@ -90,11 +85,14 @@ class CovarianceDecompositionSimulator(SpatialSimulator2DAbstract):
         pts = self.check_points(points)
         
         a_m, b_m = self.get_means_am_bm(mean)
+        sigma = self._check_sigma(sigma)
         z = pts[:, 1]
-        mean_vector = a_m + b_m * z
+        mean_vector = self._mean_field(a_m, b_m, z)
         
         if sigma==0:
             return mean_vector
+        if np.unique(pts, axis=0).shape[0] != pts.shape[0]:
+            raise ValueError("CMD requires unique points. Found duplicate coordinates.")
         
         # Step 2: Compute Cholesky of correlation/covariance
         L = self._compute_correlation_matrix(pts)  # shape (N,N)
@@ -107,5 +105,4 @@ class CovarianceDecompositionSimulator(SpatialSimulator2DAbstract):
 
         # Step 5: Scale by sigma and add mean trend
         #simulated_vector =  Mean + correlated_field * sigma
-        simulated_field = mean_vector + correlated_field * sigma
-        return simulated_field
+        return self._add_fluctuations(mean_vector, sigma, correlated_field)

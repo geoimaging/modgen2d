@@ -229,8 +229,8 @@ class MainProperty:
 
         Returns
         -------
-        FixedKeyDict
-            Dictionary containing sampled mean and variability values.
+        dict
+            Fixed-key dictionary containing sampled mean and variability values.
 
         Raises
         ------
