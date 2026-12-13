@@ -22,8 +22,8 @@ class GeneratedModel2DMerged(GeneratedModel2D):
         Groundwater table depth.
     lit_id2material_dict : dict
         Mapping between lithological identifiers and material definitions.
-    simulated_profiles : dict[str, numpy.ndarray]
-        Dictionary of simulated property fields.
+    simulated_profiles : dict
+        NumPy arrays indexed by property name.
     """
     def __init__(self, generated_model_collection:GeneratedProfileCollection2D):
         """
@@ -94,4 +94,3 @@ class GeneratedModel2DMerged(GeneratedModel2D):
         except Exception as e:
             warnings.warn(f"Failed to merge lithological domains: {e}")
             return None, None, None, None
-    
