@@ -45,9 +45,6 @@ class DiscretizedInterfaces2D(DiscretizedInterfaces2DReadOnly):
     ----------
     domain : DiscretizedDomain2D
         Domain associated with the interfaces.
-    interfaces_matrix : numpy.ndarray
-        Interface depth matrix of shape
-        ``(n_interface_x_points, n_soil_layers)``.
     n_soil_layers : int
         Number of soil layers.
     n_soil_soil_interfaces : int
@@ -81,7 +78,7 @@ class DiscretizedInterfaces2D(DiscretizedInterfaces2DReadOnly):
 
         Parameters
         ----------
-        command_object : AbstractRoughInterfaceGenerator | AbstractSmoother | AbstractDepthUpdater | str
+        command_object : AbstractRoughInterfaceGenerator or AbstractSmoother or AbstractDepthUpdater or str or None
             The command to apply. Can be:
             
             - 'None' : No change
@@ -97,8 +94,8 @@ class DiscretizedInterfaces2D(DiscretizedInterfaces2DReadOnly):
 
         Returns
         -------
-        self
-            Returns the object itself to allow method chaining.
+        DiscretizedInterfaces2D
+            The updated interface object, which supports method chaining.
         
         Raises
         ------
@@ -114,8 +111,10 @@ class DiscretizedInterfaces2D(DiscretizedInterfaces2DReadOnly):
         """
         
         if command_object is None:
-            pass
-        elif isinstance(command_object, AbstractRoughInterfaceGenerator):
+            return self
+        if self._locked:
+            raise SystemError("This instance is fixed; no modifications allowed.")
+        if isinstance(command_object, AbstractRoughInterfaceGenerator):
             interfaces_matrix, adj_roughness_multipliers = command_object.generate_rough_interfaces(self, **kwargs)
             self.set_interfaces_matrix(interfaces_matrix)
             self._adj_roughness_multipliers = adj_roughness_multipliers
@@ -245,8 +244,3 @@ class DiscretizedInterfaces2D(DiscretizedInterfaces2DReadOnly):
         new_instance.resolving_overlapped_interfaces()
         new_instance.lock_interfaces()
         return new_instance
-
-   
-
-
-    

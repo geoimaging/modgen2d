@@ -6,6 +6,7 @@ and visualizing soil and surface interfaces over a
 discretized 2D domain.
 """
 
+from copy import deepcopy
 import warnings
 
 import numpy as np
@@ -19,7 +20,7 @@ class DiscretizedInterfaces2DReadOnly:
 
     Interfaces are defined on a discretized 2D domain and may represent soil–soil or surface–soil boundaries.
 
-    Once locked, the instance becomes immutable.
+    Locking makes the interface depth matrix immutable.
     
     Parameters
     ----------
@@ -55,16 +56,19 @@ class DiscretizedInterfaces2DReadOnly:
         Random number generator.
     """
     
-    def __init__(self, domain: DiscretizedDomain2D, n_soil_layers: int, generate_surface:bool, remesh_interp_method = 'linear', rng=np.random.default_rng()):
+    def __init__(self, domain: DiscretizedDomain2D, n_soil_layers: int, generate_surface:bool, remesh_interp_method = 'linear', rng=None):
         """
         Initializes the 'InterfaceCreator' class instance. 
         """
+        if rng is None:
+            rng = np.random.default_rng()
         n_soil_layers = int(n_soil_layers)
         blank_interfaces = np.ones((domain.interface_shape[0], 
                                      n_soil_layers,
                                      )) * np.nan
         
         self.domain = domain
+        self._locked = False
         self.interfaces_matrix = blank_interfaces
         # check shape of interfaces is compatible
         if domain.interface_shape[:-2] != self.interfaces_matrix.shape[:-2]:
@@ -77,11 +81,31 @@ class DiscretizedInterfaces2DReadOnly:
         self.n_soil_soil_interfaces = n_soil_layers-1
         self.remesh_interp_method = remesh_interp_method
         self.rng = rng
-        self._locked = False #Don't allow change in generated interfaces.
         self._ref_x = None #Reference point x used during updating interfaces,
         self._overlap_resolving_technique = 'erosion' # Default: Changed as per arg. in .processing_interface(simulate_erosion=____)
         self._adjust_top_surface_zero = False # Sent to True if used .adjust_top_of_surface_interface_to_zero is used ever.
         self._adj_roughness_multipliers = [1.] # Replaced with actual adj. multiplier once rough generator is used.
+
+    @property
+    def interfaces_matrix(self):
+        """Interface depths as a read-only view after locking."""
+        if self._locked:
+            if self._interfaces_matrix.flags.writeable:
+                # NumPy deep copies of read-only arrays can be writable.
+                self._freeze_matrix()
+            return self._interfaces_matrix.view()
+        return self._interfaces_matrix
+
+    @interfaces_matrix.setter
+    def interfaces_matrix(self, matrix):
+        if self._locked:
+            raise SystemError("This instance is fixed; no modifications allowed.")
+        self._interfaces_matrix = np.array(matrix, copy=True)
+
+    def _freeze_matrix(self):
+        matrix = self._interfaces_matrix
+        # An immutable backing buffer also prevents re-enabling writes.
+        self._interfaces_matrix = np.frombuffer(matrix.tobytes(), dtype=matrix.dtype).reshape(matrix.shape)
 
     @property
     def shape(self):
@@ -105,33 +129,43 @@ class DiscretizedInterfaces2DReadOnly:
     
     def check_if_surface_is_okay(self):
         """
-        Check whether the surface interface satisfies elevation constraints.
+        Check whether the surface fits a nonnegative depth datum.
 
         Returns
         -------
         bool
-            True if the minimum surface elevation is non-negative.
+            True if the surface depths are finite and at least -1e-10 in
+            the domain's physical length units.
+
+        Notes
+        -----
+        This check is optional. Rough surfaces may have negative depths
+        relative to the chosen datum, including after locking.
         """
-        return not np.abs(np.min(self.interfaces_matrix)) <= -1e-2
+        surface = self.interfaces_matrix[:, 0]
+        return bool(np.isfinite(surface).all() and np.all(surface >= -1e-10))
     
     def lock_interfaces(self):
         """
         Lock the interfaces to prevent further modification.
 
+        Signed depths are valid. Locking preserves the vertical datum unless
+        zero adjustment was requested. Use
+        ``adjust_top_of_surface_interface_to_zero()`` before locking to put
+        the shallowest surface point at zero.
+
         Raises
         ------
         ValueError
-            If interfaces contain NaNs, overlap, or violate
-            surface constraints.
+            If interface depths contain nonfinite values.
         """
-        self._locked = False
-        if np.isnan(self.interfaces_matrix).any():
-            raise ValueError("Interfaces_matrix contains NaN values.")
+        if self._locked:
+            return
+        if not np.isfinite(self.interfaces_matrix).all():
+            raise ValueError("Interfaces_matrix contains nonfinite values.")
         if self.check_if_overlapping_interfaces()[0]:
             warnings.warn(f"Overlapping interfaces exist. Using .resolving_overlapped_interfaces(overlap_resolving_technique = {self._overlap_resolving_technique})")
             self.resolving_overlapped_interfaces() 
-        # if not self.check_if_surface_is_okay():
-        #     raise ValueError("Surface must have minimum value zero. Use ._adjust_for_top_surface_interface if needed.") 
         
         if self._adjust_top_surface_zero:
             self.adjust_top_of_surface_interface_to_zero()
@@ -139,6 +173,7 @@ class DiscretizedInterfaces2DReadOnly:
             if self.generate_surface:
                 warnings.warn("The top of surface_interface is not adjusted to zero. RECOMMENDED to use .adjust_top_of_surface_interface_to_zero().")
         
+        self._freeze_matrix()
         self._locked = True
     
     def print(self):
@@ -172,8 +207,8 @@ class DiscretizedInterfaces2DReadOnly:
         if interfaces_matrix.shape != (len(self.domain.get_interface_x_centers), self.n_soil_layers):
             raise ValueError(f"Matrix shape mismatch. Note: x_centers_interfaces includes all x_centers in domain + 2 edges of x (i.e., 0 and x_span). Expected: {(len(self.domain.get_interface_x_centers), self.n_soil_layers)}. Got {interfaces_matrix.shape}")
         
-        if np.isnan(interfaces_matrix).any():
-            raise ValueError("Interfaces_matrix contains NaN values.")
+        if not np.isfinite(interfaces_matrix).all():
+            raise ValueError("Interfaces_matrix contains nonfinite values.")
         
         surface_is_zero = np.allclose(interfaces_matrix[:, 0], 0.0)
         if not self.generate_surface and not surface_is_zero:
@@ -189,31 +224,26 @@ class DiscretizedInterfaces2DReadOnly:
         ----------
         overlap_resolving_technique : 'erosion' or 'reverse_erosion'
         """
-        #b_line_filtered_dict, zlim, top_priority=True):
-        # Process 1: Limiting the boundaries to 0 and zlim, if trim_interfaces
-        # Process 2: Interface crossing handling - Currently, priority given to lower interface (v3: option to reverse the priority)
-        
+        if self._locked:
+            raise SystemError("This instance is fixed; no modifications allowed.")
         if overlap_resolving_technique is None:
             overlap_resolving_technique = self._overlap_resolving_technique
-        
-        if overlap_resolving_technique=='erosion':    
-            b_array = self.interfaces_matrix
-            for i in np.arange(1, b_array.shape[-1]):
-                b_array[:, i] = np.maximum(b_array[:, i], b_array[:, i-1])
-        elif overlap_resolving_technique=='reverse_erosion':    
-            b_array = self.interfaces_matrix[:, 1:]
-            for i in np.arange(b_array.shape[-1]-2, -1, -1):
-                b_array[:, i] = np.minimum(b_array[:, i], b_array[:, i+1])
+
+        depths = self.interfaces_matrix.copy()
+        if overlap_resolving_technique == "erosion":
+            np.maximum.accumulate(depths, axis=1, out=depths)
+        elif overlap_resolving_technique == "reverse_erosion":
+            # Move shallower subsurface interfaces up without crossing the surface.
+            reverse_subsurface = depths[:, :0:-1]
+            np.minimum.accumulate(reverse_subsurface, axis=1, out=reverse_subsurface)
+            np.maximum(depths[:, 1:], depths[:, :1], out=depths[:, 1:])
         else:
-            raise ValueError(f"overlap_resolving_technique must be 'erosion' or 'reverse_erosion'. Provided {overlap_resolving_technique}")
-                
-        # if trim_interfaces:
-        #     trim_z = self.domain.spans[1]
-        # else:
-        #     trim_z = max(self.interfaces_matrix)
-            
-        # b_array=np.clip(b_array, 0, trim_z) #clip between 0 and trim_z           
-        self.set_interfaces_matrix(b_array)
+            raise ValueError(
+                f"overlap_resolving_technique must be 'erosion' or 'reverse_erosion'. "
+                f"Got {overlap_resolving_technique!r}."
+            )
+
+        self.set_interfaces_matrix(depths)
         self._overlap_resolving_technique = overlap_resolving_technique
     
     def check_if_overlapping_interfaces(self):
@@ -225,11 +255,10 @@ class DiscretizedInterfaces2DReadOnly:
 
         Returns
         -------
-        tuple[bool, float]
-            has_overlap : bool
-                True if overlapping interfaces exist.
-            min_abs_diff : float
-                Minimum absolute separation between adjacent interfaces.
+        has_overlap : bool
+            True if overlapping interfaces exist.
+        min_abs_diff : float
+            Minimum absolute separation between adjacent interfaces.
         """
         diffs = np.diff(self.interfaces_matrix)
 
@@ -249,19 +278,12 @@ class DiscretizedInterfaces2DReadOnly:
 
         Raises
         ------
-        SyntaxError
-            If the adjustment fails to produce a valid surface.
+        ValueError
+            If the resulting surface is invalid.
         """
         interfaces_matrix = self.interfaces_matrix
-        top_interface = interfaces_matrix[:,0]
-        top_depth = np.min(top_interface)
-        
-        # computing the shift
-        shift_matrix = np.full_like(interfaces_matrix, -top_depth) 
-        interfaces_matrix+=shift_matrix
-        if np.abs(np.min(interfaces_matrix)) <= -1e-2:
-            raise SyntaxError("The minimum should have been greater than 0.")
-        self.set_interfaces_matrix(interfaces_matrix) 
+        top_depth = interfaces_matrix[:, 0].min()
+        self.set_interfaces_matrix(interfaces_matrix - top_depth)
         self._adjust_top_surface_zero = True
     
     def remesh_interface(self, new_dx, new_dz=None):
@@ -278,43 +300,40 @@ class DiscretizedInterfaces2DReadOnly:
         Returns
         -------
         DiscretizedInterfaces2DReadOnly
-            Remeshed interface instance.
+            Independent remeshed interface with the original lock state
+            and a copy of the original random number generator state.
         """
-        if new_dz is None:
-            new_dz = self.domain.dhs[1]
-        
         new = self.clone()
-        new_domain = self.domain.remesh(new_dx, new_dz)
-        new.domain = new_domain
-        
-        if self.n_soil_layers != 0:
-            zs = range(self.n_soil_layers)
-            new_interfaces = f.remeshing_2D_matrix(
-                x_old=self.domain.get_interface_x_centers,
-                x_new=new_domain.get_interface_x_centers,
+        source_domain = new.domain
+        if new_dz is None:
+            new_dz = source_domain.dhs[1]
+        new.domain = source_domain.remesh(new_dx, new_dz)
+        locked = new._locked
+        new._locked = False
+
+        if new.n_soil_layers != 0:
+            zs = range(new.n_soil_layers)
+            new.interfaces_matrix = f.remeshing_2D_matrix(
+                x_old=source_domain.get_interface_x_centers,
+                x_new=new.domain.get_interface_x_centers,
                 z_old=zs,
                 z_new=zs,
-                matrix_2d=self.interfaces_matrix,
-                interp_method=self.remesh_interp_method
+                matrix_2d=new.interfaces_matrix,
+                interp_method=new.remesh_interp_method,
             )
-            # new_instance.set_interfaces_matrix(new_interfaces)
-            new.interfaces_matrix = new_interfaces
-            new._overlap_resolving_technique = self._overlap_resolving_technique
-            new._adjust_top_surface_zero = self._adjust_top_surface_zero
-            # Possible issue of crisscross after remeshing on some rare conditions.
-            if new._locked:
-                flag, min_val = new.check_if_overlapping_interfaces()
-                if flag:
-                    new._locked = False
-                    new.resolving_overlapped_interfaces()
-                    new.lock_interfaces()
-                    if min_val > 1e-5:
-                        warnings.warn("Overlapping interfaces found after remesh; Applied default erosion processing at the edges to correct them. This should not affect most models.")
-        else:
-            new.interfaces_matrix = self.interfaces_matrix.copy()
-            
-        # if self._locked:
-        #     new.lock_interfaces()
+
+        if locked:
+            overlap, min_gap = new.check_if_overlapping_interfaces()
+            if overlap:
+                new.resolving_overlapped_interfaces()
+                if min_gap > 1e-5:
+                    warnings.warn(
+                        "Overlapping interfaces found after remesh. "
+                        f"Applied {new._overlap_resolving_technique} to correct them.",
+                        stacklevel=2,
+                    )
+            new._freeze_matrix()
+            new._locked = True
         return new
      
     def plot(self, ax=None, plot_extents=True, legend=False, **kwargs):
@@ -385,20 +404,22 @@ class DiscretizedInterfaces2DReadOnly:
 
     def clone(self):
         """
-        Create a shallow copy of the interface object.
+        Copy the interface, its metadata, and its random number generator.
 
         Returns
         -------
         DiscretizedInterfaces2DReadOnly
-            Shallow clone of the current instance.
+            Independent copy of the same type and lock state. Its generator
+            starts from the same state and advances independently.
         """
-        new = object.__new__(self.__class__)
-        new.__dict__ = self.__dict__.copy()
+        new = deepcopy(self)
+        if new._locked:
+            new._freeze_matrix()
         return new
 
     def get_surface_and_subsurface_interfaces(self, relative_to_surface=False) -> "DiscretizedInterfaces2DReadOnly":
         """
-        Separate surface and subsurface interfaces.
+        Separate surface and subsurface interfaces into independent objects.
 
         Parameters
         ----------
@@ -410,7 +431,8 @@ class DiscretizedInterfaces2DReadOnly:
         -------
         tuple
             soil_interface_instance :
-                Interface object containing soil-soil interfaces.
+                Soil-soil interfaces with the original borehole reference, if
+                present, and a flat surface placeholder.
             surface_interface_instance :
                 Interface object containing only the surface interface.
 
@@ -422,25 +444,27 @@ class DiscretizedInterfaces2DReadOnly:
         if self.n_soil_layers == 1:
             raise ValueError("Surface interface cannot be seperated, provided the interface class has no soil-soil interfaces. Need at least one to seperate.")
         
-        surf_rough = self._adj_roughness_multipliers[0]
-        surface_interface_instance = DiscretizedInterfaces2DReadOnly(self.domain, 1, generate_surface=True, remesh_interp_method=self.remesh_interp_method, rng=self.rng)
-        surface_interface_instance.set_interfaces_matrix(self.interfaces_matrix[:,0:1])
-        self._adj_roughness_multipliers=[surf_rough]
+        depths = self.interfaces_matrix
+        surface_interface_instance = DiscretizedInterfaces2DReadOnly(
+            deepcopy(self.domain), 1, generate_surface=True,
+            remesh_interp_method=self.remesh_interp_method, rng=deepcopy(self.rng),
+        )
+        surface_interface_instance.set_interfaces_matrix(depths[:, :1])
+        surface_interface_instance._adj_roughness_multipliers = [self._adj_roughness_multipliers[0]]
         surface_interface_instance._adjust_top_surface_zero = self._adjust_top_surface_zero
         
         new_scale = self._adj_roughness_multipliers.copy()
         new_scale[0] = 0
-        soil_interface_instance = DiscretizedInterfaces2DReadOnly(self.domain, self.n_soil_layers, generate_surface=False, remesh_interp_method=self.remesh_interp_method, rng=self.rng)
-        new_interface = np.zeros_like(self.interfaces_matrix)
-        
-        if self.n_soil_layers > 1:
-            if relative_to_surface:
-                new_interface[:, 1:] = self.interfaces_matrix[:, 1:] - self.interfaces_matrix[:, :1]
-            else:
-                new_interface[:, 1:] = self.interfaces_matrix[:, 1:]
+        soil_interface_instance = DiscretizedInterfaces2DReadOnly(
+            deepcopy(self.domain), self.n_soil_layers, generate_surface=False,
+            remesh_interp_method=self.remesh_interp_method, rng=deepcopy(self.rng),
+        )
+        soil_depths = np.zeros_like(depths)
+        soil_depths[:, 1:] = depths[:, 1:] - depths[:, :1] if relative_to_surface else depths[:, 1:]
 
-        soil_interface_instance.set_interfaces_matrix(new_interface)
-        self._adj_roughness_multipliers=new_scale
+        soil_interface_instance.set_interfaces_matrix(soil_depths)
+        soil_interface_instance._adj_roughness_multipliers = new_scale
+        soil_interface_instance._ref_x = self._ref_x
         soil_interface_instance._overlap_resolving_technique = self._overlap_resolving_technique
         
         if self._locked:
@@ -478,8 +502,7 @@ class DiscretizedInterfaces2DReadOnly:
             n_soil_layers, generate_surface = config_dict['n_soil_layers'], config_dict['generate_surface']
             remesh_interp_method = config_dict['remesh_interp_method']
 
-            rng = np.random.default_rng()
-            rng.bit_generator.state = config_dict['rng_state']
+            rng = f.restore_rng(config_dict['rng_state'])
 
             obj = cls(discretizedDomain2D, n_soil_layers, generate_surface, 
                        remesh_interp_method, rng)

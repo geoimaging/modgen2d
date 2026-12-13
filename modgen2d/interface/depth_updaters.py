@@ -88,7 +88,7 @@ class OneBoreholeDepthUpdater(AbstractDepthUpdater):
         Updates interface depths using a 1D borehole reference.
         """
         updater_params = {'ref_x': ref_x}
-        self.ref_depths = ref_depths
+        self.ref_depths = None if ref_depths is None else np.array(ref_depths, dtype=float, copy=True)
         super().__init__(updater_params)
        
     def update_interfaces_depths(self, discretized_interface2d_instance):
@@ -130,10 +130,8 @@ class OneBoreholeDepthUpdater(AbstractDepthUpdater):
                                                 z_old = zs, z_new = zs, matrix_2d = interfaces_matrix, interp_method = remesh_interp_method)
 
             # computing the shift
-            ref_depths+=interp_ref_zs[0,0]
-            shift_z = ref_depths - interp_ref_zs[0,:]  
-            shift_matrix = np.ones_like(interfaces_matrix) * shift_z[np.newaxis]
-            interfaces_matrix += shift_matrix
+            shift_z = ref_depths + interp_ref_zs[0, 0] - interp_ref_zs[0, :]
+            interfaces_matrix = interfaces_matrix + shift_z
             
         return interfaces_matrix, ref_x
         # self.set_interfaces_matrix(interfaces_matrix)
@@ -214,4 +212,3 @@ class RandomDepthUpdater(OneBoreholeDepthUpdater):
         # So, all other references are relative to surface.
         self.ref_depths = np.concatenate(([0.0], ref_depths))  
         return super().update_interfaces_depths(discretized_interface2d_instance)
-       

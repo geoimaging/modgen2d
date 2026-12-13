@@ -5,6 +5,24 @@
 import numpy as np
 import scipy, re, warnings
 
+def restore_rng(state):
+    """Restore a NumPy Generator using the bit generator recorded in its state."""
+    if not isinstance(state, dict):
+        raise TypeError("rng_state must be a dictionary.")
+    generators = {
+        "PCG64": np.random.PCG64,
+        "PCG64DXSM": np.random.PCG64DXSM,
+        "MT19937": np.random.MT19937,
+        "Philox": np.random.Philox,
+        "SFC64": np.random.SFC64,
+    }
+    generator_name = state.get("bit_generator")
+    if not isinstance(generator_name, str) or generator_name not in generators:
+        raise ValueError(f"Unsupported NumPy bit generator: {generator_name!r}.")
+    bit_generator = generators[generator_name]()
+    bit_generator.state = state
+    return np.random.Generator(bit_generator)
+
 def is_divisible(a, b, tol=1e-9):
     if a<b: raise ValueError("ERROR: a cannot be less than b")
     if a<=0: raise ValueError(f"ERROR: a={a} must be positive")
