@@ -7,7 +7,6 @@
 """2D obstruction geometry utilities. """
 import numpy as np
 import modgen2d.general_functions as f
-import copy
 import warnings
 import matplotlib.colors as mcolors
 import matplotlib.pyplot as plt
@@ -21,7 +20,7 @@ class _Obstruction2DFunctions:
     ----------
     dl : float
         Grid spacing for the obstruction.
-    ref_xz_symbolic : list of length 2, optional
+    ref_xz_symbolic : list, optional
         Acceptable values: ['o', 'c'] or ['O', 'C'] or ['0', 'c'], etc. [0, '0', 'O', 'o'] and [1, 'c', 'C']
         Example: ['o','c'] means x is at 0 and z is at center. Note: 'C' means center of grid, which might not be center of obstacles (depends on snap.)
     snap_to_dl : bool, optional
@@ -174,8 +173,8 @@ class _Obstruction2DFunctions:
 
         Parameters
         ----------
-        ref_xz_override : list or tuple of length 2
-            Reference coordinates or symbolic definition.
+        ref_xz_override : list or tuple
+            Two reference coordinates or symbols.
         symbolic : bool, optional
             If True, `ref_xz_override` is interpreted symbolically.
         """
@@ -195,8 +194,8 @@ class _Obstruction2DFunctions:
 
         Parameters
         ----------
-        ref_xz_symbolic : list or tuple of length 2
-            Symbolic reference definition.
+        ref_xz_symbolic : list or tuple
+            Two symbols defining the reference coordinates.
 
         Returns
         -------
@@ -230,12 +229,17 @@ class _Obstruction2DFunctions:
     @staticmethod
     def validate_ref_xz_override(ref_xz_override):
         """
-        Get reference coordinates in physical units.
+        Validate reference coordinates in physical units.
 
-        Returns
-        -------
-        numpy.ndarray, shape (2,)
-            Reference coordinates in unit length.
+        Parameters
+        ----------
+        ref_xz_override : list or tuple
+            Two numeric reference coordinates in ``(x, z)`` order.
+
+        Raises
+        ------
+        ValueError
+            If the supplied coordinates are invalid.
         """
         if not isinstance(ref_xz_override, (list, tuple)) or len(ref_xz_override) != 2:
                 raise ValueError("center_coord_in_unit_length must be a list or tuple of two numeric elements (e.g., [z_center, x_center]).")
@@ -457,7 +461,7 @@ class _Obstruction2DShapeFunctions(_Obstruction2DFunctions):
         
     def merge_shapes(self, obstruction2d_instance_other:"_Obstruction2DShapeFunctions"):
         """
-        Merge another obstruction into this one.
+        Overlay another obstruction. Occupied incoming cells take priority.
 
         Parameters
         ----------
@@ -465,38 +469,18 @@ class _Obstruction2DShapeFunctions(_Obstruction2DFunctions):
             Obstruction instance to merge.
         """
             
-        obstruction2d_instance_other = copy.deepcopy(obstruction2d_instance_other)
         assert self.shape is True, "Obstruction2D class is not defined properly"
         assert obstruction2d_instance_other.shape is True, "obstruction2d_instance_other is not defined properly"
-        assert self.dl == obstruction2d_instance_other.dl, "Dimension Error: Merged obstruction must have same dl (grid spacings)"
-        
-        self_xlen, self_zlen = self.grid2d.shape
-        util2_xlen, util2_zlen = obstruction2d_instance_other.grid2d.shape
-        # print(shift)
-        # print(self_xlen, util2_xlen, self_zlen, util2_zlen)
-        new_grid_xlen, new_grid_zlen = np.max([self_xlen, util2_xlen]), np.max([self_zlen, util2_zlen])
+        assert self.dl == obstruction2d_instance_other.dl, "Merged obstructions must have the same grid spacing"
 
-        self.expand_grid(new_grid_xlen, new_grid_zlen)
-        
-        # Old style replacing 0s
-        # obstruction2d_instance_other.expand_grid(new_grid_xlen, new_grid_zlen)
+        incoming = obstruction2d_instance_other.grid2d
+        width, depth = incoming.shape
+        own_width, own_depth = self.grid2d.shape
+        self.expand_grid(max(own_width, width), max(own_depth, depth))
+        region = self.grid2d[:width, :depth]
+        np.copyto(region, incoming, where=incoming != 0)
+        self.description += f", then merged with Utils2d of {obstruction2d_instance_other.description}"
 
-        # # Initialize the merged array
-        # merged = np.zeros_like(self.grid2d)
-    
-        # mask_a_nonzero = (self.grid2d != 0)
-        # mask_b_nonzero = (obstruction2d_instance_other.grid2d != 0)
-    
-        # # Apply the merging rules using numpy's where function
-        # merged = np.where(mask_b_nonzero, obstruction2d_instance_other.grid2d, merged)  # b != 0
-        # merged = np.where(mask_a_nonzero, self.grid2d, merged)  # a != 0 (replace it with a even if merged already have values, i.e priortize b)
-    
-    
-        # New style just merge the origins. Use .shift_grid if needed.
-        self.grid2d[:util2_xlen, :util2_zlen] = obstruction2d_instance_other.grid2d
-        
-        self.description+= f', then merged with Utils2d of {obstruction2d_instance_other.description}' 
-            
     def clear_utils_properties(self, dl=None, ref_xz_symbolic = ['c', 'c'], snap_to_dl=True):
         """
         clear the inputs for Utils_2D object for redefining.
@@ -517,15 +501,15 @@ class _Obstruction2DShapeFunctions(_Obstruction2DFunctions):
         
         Parameters
         ----------
-        actual_point_coord : numpy.ndarray, shape (N, 2)
-            Point coordinates in physical units.
-        shift_ref2d_to_act : array-like of length 2, optional
-            Shift from reference coordinates to actual coordinates.
+        actual_point_coord : numpy.ndarray
+            Point coordinates in physical units with shape ``(N, 2)``.
+        shift_ref2d_to_act : array-like, optional
+            Two values shifting the reference coordinates to the actual coordinates.
 
         Returns
         -------
-        numpy.ndarray, shape (N,)
-            Integer values indicating obstruction membership
+        numpy.ndarray
+            Array with shape ``(N,)`` indicating obstruction membership
             (0 = outside, non-zero = inside).
         """
         assert self.shape is True, "Obstruction2D class is not defined properly"
@@ -696,4 +680,3 @@ class Obstruction2D(_Obstruction2DShapeFunctions):
         self.description = f'Rectangular 2d of size (lx x lz) = ({lx_adj:.6g} x {lz_adj:.6g})'
         self.shape = True
         self.center_in_unit_length = [lx_adj/2, lz_adj/2]
-        

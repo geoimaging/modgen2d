@@ -4,9 +4,11 @@
 
 """Random number generator utilities."""
 
+from abc import ABC, abstractmethod
+from decimal import Decimal
+
 import matplotlib.pyplot as plt
 import numpy as np
-from abc import ABC, abstractmethod
 
 class RandomGeneratorAbstract(ABC):
     """
@@ -24,7 +26,11 @@ class RandomGeneratorAbstract(ABC):
         """
         Initializes the random generator.
         """
-        self.rng = rng or np.random.default_rng()
+        if rng is None:
+            rng = np.random.default_rng()
+        elif not isinstance(rng, np.random.Generator):
+            raise TypeError("rng must be a numpy.random.Generator or None.")
+        self.rng = rng
 
     @abstractmethod
     def generate(self, size=None):
@@ -93,8 +99,9 @@ class Constant(RandomGeneratorAbstract):
     
     Parameters
     ----------
-    val : float
-        Constant value to return.
+    val : number or str
+        Value to return. Numeric values must be finite. Strings can be used
+        as material labels.
     rng : numpy.random.Generator, optional
         Random generator (unused but kept for interface consistency).
     """
@@ -104,8 +111,18 @@ class Constant(RandomGeneratorAbstract):
         """
         super().__init__(rng)
         
-        if val is None or (isinstance(val, float) and np.isnan(val)):
-            raise ValueError("Value cannot be None or nan")
+        if val is None:
+            raise ValueError("A constant value cannot be None.")
+
+        if isinstance(val, Decimal):
+            finite = val.is_finite()
+        elif isinstance(val, (float, complex, np.inexact, np.ndarray)):
+            numeric = np.asarray(val)
+            finite = not np.issubdtype(numeric.dtype, np.inexact) or np.isfinite(numeric).all()
+        else:
+            finite = True
+        if not finite:
+            raise ValueError("Numeric constant values must be finite.")
         
         self.value = val
     
@@ -151,14 +168,18 @@ class Uniform(RandomGeneratorAbstract):
         """
         super().__init__(rng)
     
-        if not (isinstance(low, (int,float)) or not isinstance(high, (int,float))):
-            raise TypeError(f"low and high must be numbers. Provided {low} and {high}")
-
-        if np.isnan(low) or np.isnan(high):
-            raise ValueError(f"low or high cannot be nan. Provided {low} and {high}")
+        if any(isinstance(x, (bool, np.bool_)) or not isinstance(
+            x, (int, float, np.integer, np.floating)
+        ) for x in (low, high)):
+            raise TypeError("low and high must be real numbers.")
+        low, high = float(low), float(high)
+        if not np.isfinite(low) or not np.isfinite(high):
+            raise ValueError("low and high must be finite.")
         
         if low>high:
             raise ValueError(f"low cannot be higher than high. Provided {low} and {high}")
+        if not np.isfinite(high - low):
+            raise ValueError("The range between low and high must be finite.")
         
         self.low = low
         self.high = high
@@ -247,11 +268,13 @@ class Normal(RandomGeneratorAbstract):
         """
         super().__init__(rng)
         
-        if not (isinstance(mean, (int,float)) and isinstance(stdev, (int,float))):
-            raise TypeError("mean and stdev must be numbers")
-
-        if np.isnan(mean) or np.isnan(stdev):
-            raise ValueError("mean and stdev cannot be nan")
+        if any(isinstance(x, (bool, np.bool_)) or not isinstance(
+            x, (int, float, np.integer, np.floating)
+        ) for x in (mean, stdev)):
+            raise TypeError("mean and stdev must be real numbers.")
+        mean, stdev = float(mean), float(stdev)
+        if not np.isfinite(mean) or not np.isfinite(stdev) or stdev < 0:
+            raise ValueError("mean must be finite and stdev must be finite and nonnegative.")
         
         self.mean = mean
         self.stdev = stdev
@@ -275,6 +298,8 @@ class Normal(RandomGeneratorAbstract):
         size = (1,) if single_value else size
 
         gen = self.rng.normal(self.mean, self.stdev, size=size)
+        if not np.isfinite(gen).all():
+            raise ValueError("Normal sampling produced nonfinite values.")
         gen = np.array(gen.tolist(), dtype=object)  
 
         return gen[0] if single_value else gen
@@ -286,7 +311,8 @@ class DiscreteChoice(RandomGeneratorAbstract):
     Parameters
     ----------
     x : array-like
-        Possible discrete values (all numeric or all strings).
+        Possible discrete values. Use all strings or finite numeric values,
+        including complex values for categorical sampling.
     p : array-like, optional
         Probabilities associated with each value. Must sum to 1.
         If None, a uniform distribution is used.
@@ -299,32 +325,35 @@ class DiscreteChoice(RandomGeneratorAbstract):
         """
         super().__init__(rng)
         
-        # Convert to numpy array if not already
-        x = np.asarray(x)
-        p = np.asarray(p, dtype=float) if p is not None else np.ones(x.shape) / x.shape[0]
-        
-        if np.isnan(p).any():
-            raise ValueError("p contains NaN values")
-
-        # Ensure both x and p are 1D
-        if x.ndim != 1 or p.ndim != 1:
-            raise ValueError("Both x Wand p must be 1D lists or 1D numpy arrays.")
-
-        if len(x) != len(p):
-            raise TypeError(f"The length of x and p must be same. Provided {len(x)} and {len(p)}.")
-        
-        if np.issubdtype(x.dtype, np.number):
-            pass  # all good, x is numeric
-        elif all(isinstance(i, str) for i in x.tolist()):
-            pass  # all good, x is string
+        # Object conversion preserves the types of mixed Python inputs.
+        categories = np.asarray(x, dtype=object)
+        if categories.ndim != 1 or not categories.size:
+            raise ValueError("x must be a nonempty one-dimensional array.")
+        if all(isinstance(value, str) for value in categories):
+            pass
+        elif all(
+            not isinstance(value, (bool, np.bool_))
+            and isinstance(value, (int, float, complex, np.number))
+            for value in categories
+        ):
+            if not all(np.isfinite(value) for value in categories):
+                raise ValueError("Numeric categories must be finite.")
         else:
             raise TypeError("x must contain either all numbers or all strings.")
-        # Assert sum of values equal 1.
-        if not np.isclose(sum(p), 1):
-            raise ValueError("Sum of probabilities in diction must equal 1.")
-        
-        self.x = x
-        self.p = p
+
+        weights = np.asarray(p, dtype=float) if p is not None else np.full(categories.size, 1 / categories.size)
+        if weights.ndim != 1:
+            raise ValueError("p must be a one-dimensional array.")
+        if categories.size != weights.size:
+            raise TypeError(f"x and p must have the same length. Got {categories.size} and {weights.size}.")
+        if not np.isfinite(weights).all() or np.any((weights < 0) | (weights > 1)):
+            raise ValueError("Probabilities must be finite and between zero and one.")
+        total = weights.sum()
+        if not np.isclose(total, 1, atol=1e-8, rtol=0):
+            raise ValueError("Probabilities must sum to one.")
+
+        self.x = np.asarray(categories.tolist())
+        self.p = weights / total
     
     def generate(self, size=None):
         """
