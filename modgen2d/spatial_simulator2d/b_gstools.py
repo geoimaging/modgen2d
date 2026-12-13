@@ -56,7 +56,7 @@ class GSToolsSimulator(SpatialSimulator2DAbstract):
         }.items():
             if (
                 isinstance(value, (bool, np.bool_))
-                or not isinstance(value, (int, float, np.number))
+                or not isinstance(value, (int, float, np.integer, np.floating))
             ):
                 raise TypeError(
                     f"{name} must be a numeric scalar."
@@ -104,25 +104,26 @@ class GSToolsSimulator(SpatialSimulator2DAbstract):
 
         Parameters
         ----------
-        points : array-like, shape (n, 2)
-            Coordinates in ``(x, z)`` order.
-        mean : float or sequence of two floats, default=0
-            Constant mean or ``[a_m, b_m]`` defining
+        points : array-like
+            Coordinates with shape ``(n, 2)`` in ``(x, z)`` order.
+        mean : float or sequence of float, default 0
+            Constant mean or the two values ``[a_m, b_m]`` for
             ``a_m + b_m * z``.
         sigma : float, default=1
             Marginal standard deviation.
 
         Returns
         -------
-        numpy.ndarray, shape (n,)
-            Simulated values in the same order as ``points``.
+        numpy.ndarray
+            Simulated values with shape ``(n,)`` in the same order as ``points``.
         """
         if not self.allow_simulation:
             raise RuntimeError(self._invalid_simulation_message())
             
         pts = self.check_points(points)
         a_m, b_m = self.get_means_am_bm(mean)
-        mean_vector = a_m + b_m * pts[:, 1]
+        sigma = self._check_sigma(sigma)
+        mean_vector = self._mean_field(a_m, b_m, pts[:, 1])
 
         if sigma == 0:
             return mean_vector
@@ -177,4 +178,4 @@ class GSToolsSimulator(SpatialSimulator2DAbstract):
                 f"received {standardized_field.size}."
             )
 
-        return mean_vector + float(sigma) * standardized_field
+        return self._add_fluctuations(mean_vector, sigma, standardized_field)

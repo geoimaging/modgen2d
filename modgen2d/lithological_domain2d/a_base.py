@@ -376,38 +376,30 @@ class LithologicalDomain2DReadOnly():
         - The method preserves unique lithology identifiers, including integers and prefixed values like 'U_<int>'.
         - Colors, plotting, and validation remain compatible after remeshing.
         """
-        self_copy = copy.deepcopy(self)  #Makes sure the change in the object is local to this function only.
-        org_dx, org_dz = self.domain.dhs
-        if org_dx != new_dx or org_dz == new_dz:
+        new_domain = self.domain.remesh(new_dx, new_dz)
+        if np.array_equal(self.domain.dhs, new_domain.dhs):
+            return None if replace else copy.deepcopy(self)
 
-            if interp_method!='nearest' and interp_method!='nearest_up':
-                raise ValueError(f"interp_method cannot be other than 'nearest' or 'nearest_up' for replacement. Provided {interp_method}")
-                
-            new_domain = self.domain.remesh(new_dx, new_dz)
-            
-            unique_values, int_mapp = np.unique(self.lithological_matrix, return_inverse=True)
-            int_mapp = int_mapp.reshape(self.lithological_matrix.shape)
-            int_values = np.arange(len(unique_values))
-            
-            remeshed_int_mapp = f.remeshing_2D_matrix(x_old = self.domain.x_centers, 
-                                                      z_old = self.domain.z_centers, 
-                                                      x_new = new_domain.x_centers,
-                                                      z_new = new_domain.z_centers,
-                                                      matrix_2d=int_mapp, interp_method=interp_method)
-            
-            self_copy.domain = new_domain
-            self_copy.lithological_matrix = unique_values[remeshed_int_mapp.astype(int)]
-            # self_copy._validate_lithological_matrix() #Should be done automatically with setter
-            
-            self_copy.lm_type = f'{self_copy.lm_type}_remeshed'
-            if self_copy.init_domain is None:
-                self_copy.init_domain = self.domain
+        if interp_method not in ("nearest", "nearest_up"):
+            raise ValueError(f"interp_method must be 'nearest' or 'nearest_up'. Got {interp_method!r}.")
 
-        if replace:  #to verify
-            # Update `self`'s attributes in-place to reflect `self_copy`
+        unique_values, indices = np.unique(self.lithological_matrix, return_inverse=True)
+        indices = f.remeshing_2D_matrix(
+            x_old=self.domain.x_centers, z_old=self.domain.z_centers,
+            x_new=new_domain.x_centers, z_new=new_domain.z_centers,
+            matrix_2d=indices.reshape(self.lithological_matrix.shape),
+            interp_method=interp_method,
+        )
+        self_copy = copy.deepcopy(self)
+        self_copy.domain = new_domain
+        self_copy.lithological_matrix = unique_values[indices.astype(int)]
+        self_copy.lm_type = f"{self_copy.lm_type}_remeshed"
+        if self_copy.init_domain is None:
+            self_copy.init_domain = self.domain
+        if replace:
             self.__dict__.update(self_copy.__dict__)
-        else:
-            return self_copy
+            return None
+        return self_copy
             
     @property
     def get_config(self):
@@ -435,7 +427,8 @@ class LithologicalDomain2DReadOnly():
             for i,obstruction2D_dict in enumerate(self.obstruction2d_dict_list):
                 self_config['obstruction2d_dict_list'][f'{i}'] = {
                     'obstruction_inst': obstruction2D_dict['obstruction_inst'].get_config,
-                    'shift_ref2d_to_xy': obstruction2D_dict['shift_ref2d_to_xy'],        
+                    'shift_ref2d_to_xy': obstruction2D_dict['shift_ref2d_to_xy'],
+                    'relative_shift_ref2d_to_xy': obstruction2D_dict['relative_shift_ref2d_to_xy'],
                     'feature_id': obstruction2D_dict['feature_id'],   
                     'y_shift_for_surface_adj': obstruction2D_dict['y_shift_for_surface_adj'],
                 }
@@ -488,15 +481,22 @@ class LithologicalDomain2DReadOnly():
             
             obj.obstruction2d_dict_list = []
             obstruction2D_instance_list = config_dict['obstruction2d_dict_list']
-            if len(obstruction2D_instance_list)!=0:
-                for _,obstruction2D_dict_raw in obstruction2D_instance_list.items():
-                    obstruction2D_dict = {
-                        'obstruction_inst': Obstruction2D.from_config(obstruction2D_dict_raw['obstruction_inst']),
-                        'shift_ref2d_to_xy': obstruction2D_dict_raw['shift_ref2d_to_xy'],        
-                        'feature_id': obstruction2D_dict_raw['feature_id'],   
-                        'y_shift_for_surface_adj': obstruction2D_dict_raw['y_shift_for_surface_adj'],
-                    }
-                    obj.obstruction2d_dict_list.append(obstruction2D_dict)
+            for index in sorted(obstruction2D_instance_list, key=int):
+                stored = obstruction2D_instance_list[index]
+                absolute_position = np.array(stored['shift_ref2d_to_xy'], dtype=float, copy=True)
+                surface_shift = np.asarray(stored['y_shift_for_surface_adj']).item()
+                relative_position = stored.get('relative_shift_ref2d_to_xy')
+                if relative_position is None:
+                    # Legacy files store the applied position and the original surface shift.
+                    relative_position = absolute_position.copy()
+                    relative_position[1] -= surface_shift
+                obj.obstruction2d_dict_list.append({
+                    'obstruction_inst': Obstruction2D.from_config(stored['obstruction_inst']),
+                    'shift_ref2d_to_xy': absolute_position,
+                    'relative_shift_ref2d_to_xy': np.array(relative_position, dtype=float, copy=True),
+                    'feature_id': stored['feature_id'],
+                    'y_shift_for_surface_adj': surface_shift,
+                })
             return obj
 
         except (KeyError, TypeError) as e:

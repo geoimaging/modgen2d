@@ -36,8 +36,8 @@ class GeneratedModel2D:
         Groundwater table depth.
     lit_id2material_dict : dict
         Mapping between lithological identifiers and material definitions.
-    simulated_profiles : dict[str, numpy.ndarray]
-        Dictionary of simulated property fields.
+    simulated_profiles : dict
+        NumPy arrays indexed by property name.
     """
     def __init__(self, lithological_domain_instance:LithologicalDomain2D, gwt_depth, lit_id2material_dict, simulated_val_for_ignored_lit_property=-99999):
         """
@@ -87,7 +87,7 @@ class GeneratedModel2D:
         TypeError
             If the value is not an integer.
         """
-        if self.simulated_profiles is not None:
+        if self.simulated_profiles:
             raise AttributeError(
                 "Profiles has already been generated and hence, cannot be changed."
             )
@@ -101,19 +101,19 @@ class GeneratedModel2D:
             
     def check(self, ignore_lithological_ids=['X'], allow_ignored_lit_property=True):
         """
-        Validates simulated profiles for shape consistency, NaN values, and ignored IDs.
+        Validates simulated profiles for shape, finite values, and ignored IDs.
 
         Parameters
         ----------
-        ignore_lithological_ids : list of str, default ['X']
-            Lithological IDs to ignore during the check.
+        ignore_lithological_ids : list of str, optional
+            Lithological IDs to ignore during the check. Defaults to ``["X"]``.
         allow_ignored_lit_property : bool, default True
             If False, raises an error if ignored-value appears in profiles.
 
         Raises
         ------
         ValueError
-            If shape mismatches, missing IDs, NaNs, or ignored-value inconsistencies are detected.
+            If shapes, IDs, values, or ignored-value masks are invalid.
         """
         domain_shape = self.lit_domain.domain.shape
         lit_shape = self.lit_domain.lithological_matrix.shape
@@ -141,9 +141,8 @@ class GeneratedModel2D:
             if domain_shape != val.shape:
                 raise ValueError(f"Matrix shape mismatch. Domain shape {domain_shape} != lit_shape {val.shape} for property: {key}.")
             
-            contains_nan = np.isnan(val).any()
-            if contains_nan!=0:
-                raise ValueError(f"The simulated profile for property {key} cannot have nan-values")
+            if not np.isfinite(val).all():
+                raise ValueError(f"The simulated profile for property {key} contains nonfinite values.")
 
             # Position of ignored values consistency check
             ignored_sim_mask = val == self.simulated_val_for_ignored_lit_property
@@ -181,9 +180,7 @@ class GeneratedModel2D:
         """
         self.lit_domain.check_shape()
         
-        # Make a copy of the lithological domain
-        new_lit_domain = self.lit_domain.copy()  
-        new_lit_domain.remeshing_lithological_matrix(new_dx, new_dz)
+        new_lit_domain = self.lit_domain.remeshing_lithological_matrix(new_dx, new_dz, replace=False)
         
         new_domain_shape = new_lit_domain.domain.shape
         remeshed_profiles = {}
@@ -202,7 +199,10 @@ class GeneratedModel2D:
             remeshed_profiles[key] = remeshed_profile
 
         # Create a new GeneratedModel2D instance with remeshed domain and profiles
-        new_profile_instance = GeneratedModel2D(self.lit_order, new_lit_domain, self.lit_id2material_dict)
+        new_profile_instance = GeneratedModel2D(
+            new_lit_domain, self.gwt_depth, self.lit_id2material_dict,
+            self.simulated_val_for_ignored_lit_property,
+        )
         new_profile_instance.simulated_profiles = remeshed_profiles
 
         return new_profile_instance
@@ -228,8 +228,8 @@ class GeneratedModel2D:
             Size of white edges of pixels.
         plot_gwt : bool, default True
             Plot groundwater table.
-        gwt_kw : dict,
-            keywords for controlling gwt_plot
+        gwt_kw : dict, optional
+            Keyword arguments for the groundwater plot.
         legend : bool, default True
             Display a legend.
         use_lit_id2material_dict : bool, default True
@@ -276,8 +276,8 @@ class GeneratedModel2D:
             Size of white edges of pixels.
         plot_gwt : bool, default True
             Plot groundwater table.
-        gwt_kw : dict,
-            keywords for controlling gwt_plot
+        gwt_kw : dict, optional
+            Keyword arguments for the groundwater plot.
         vlog : bool, default False
             Apply logarithmic normalization.
         vmin, vmax : float, optional
@@ -338,19 +338,26 @@ class GeneratedModel2D:
             self_config['lit_domain'] = self.lit_domain.get_config
         self_config['properties_metadata']['lit_id2material_dict'] = self.lit_id2material_dict
         self_config['properties_metadata']['lit_order'] = self.lit_order
+        self_config['properties_metadata']['simulated_val_for_ignored_lit_property'] = (
+            self.simulated_val_for_ignored_lit_property
+        )
         self_config['simulated_profiles'] = self.simulated_profiles
         self_config['_locked'] = self._locked
         return self_config
 
     @classmethod
-    def from_config(cls, config_dict, read_only=False):
+    def from_config(cls, config_dict, read_only=False, *, default_ignored_value=-99999):
         """
         Reconstruct a GeneratedModel2D from a configuration dictionary.
 
         Parameters
         ----------
         config_dict : dict
-            Simulator configuration.
+            Generated model configuration.
+        read_only : bool, optional
+            Restore the lithology as a read-only domain.
+        default_ignored_value : int, optional
+            Sentinel to use when opening a legacy configuration that lacks it.
 
         Returns
         -------
@@ -361,7 +368,8 @@ class GeneratedModel2D:
             raise TypeError("Expected a dictionary.")
         try:
             obj = cls.__new__(cls) 
-            obj.gwt_depth = config_dict['properties_metadata']['gwt_depth']
+            metadata = config_dict['properties_metadata']
+            obj.gwt_depth = metadata['gwt_depth']
             if config_dict['lit_domain'] is None:
                 obj.lit_domain = None
             else:
@@ -374,9 +382,21 @@ class GeneratedModel2D:
                     else:
                         obj.lit_domain = LithologicalDomain2DFromObstruction2D.from_config(config_dict['lit_domain'])
                     
-            obj.lit_id2material_dict = config_dict['properties_metadata']['lit_id2material_dict']
-            obj.lit_order = config_dict['properties_metadata']['lit_order']
+            obj.lit_id2material_dict = metadata['lit_id2material_dict']
+            obj.lit_order = metadata['lit_order']
+            obj._simulated_val_for_ignored_lit_property = metadata.get(
+                'simulated_val_for_ignored_lit_property', default_ignored_value
+            )
             obj.simulated_profiles = config_dict['simulated_profiles']
+            if obj.simulated_profiles is not None:
+                for name, profile in obj.simulated_profiles.items():
+                    if isinstance(profile, str):
+                        raise ValueError(
+                            f"Stored profile {name!r} is text, not a numeric array. "
+                            "Older releases could store a profile named 'state' or 'inc' "
+                            "as a formatted array string. Regenerate that profile from "
+                            "the original inputs to recover its numeric values."
+                        )
             obj._locked = config_dict['_locked']
             return obj
 
@@ -401,5 +421,3 @@ class GeneratedModel2D:
             return NotImplemented
         
         return f.deep_object_equivalent(self, other, type_check=True)
-      
-        

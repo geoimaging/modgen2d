@@ -1,6 +1,5 @@
 """Concrete spatial simulators for 2D lithological domains."""
 
-import numpy as np
 from .a_abstract import SpatialSimulator2DAbstract
 
 class ConstantSimulator(SpatialSimulator2DAbstract):
@@ -20,11 +19,12 @@ class ConstantSimulator(SpatialSimulator2DAbstract):
         super().__init__({}, simulated_val_for_ignored_lit_property, rng, verbose)
     
     def simulate(self, points, mean=0, sigma=None):
+        """Evaluate the mean at each point. ``sigma`` may be omitted or ``None``."""
         if not self.allow_simulation:
             raise RuntimeError(self._invalid_simulation_message())
             
-        a_m, b_m = self.get_means_am_bm(mean)    
+        if sigma is not None:
+            self._check_sigma(sigma)
+        a_m, b_m = self.get_means_am_bm(mean)
         pts = self.check_points(points)
-        z = pts[:, 1]      # extract z column
-        simulated_f = a_m + b_m * z   # mean function: m(z) = a_m + b_m * z
-        return simulated_f
+        return self._mean_field(a_m, b_m, pts[:, 1])

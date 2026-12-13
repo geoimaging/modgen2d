@@ -197,28 +197,24 @@ class DiscretizedDomain2D():
         DiscretizedDomain2D
             Domain with the finest discretization.
         """
-        first = True
-        for lit_domain in domain2d_list:
-            if not isinstance(lit_domain, DiscretizedDomain2D):
-                raise TypeError(
-                    "Entries of domain2d_list must be instances of "
-                    "DiscretizedDomain2D."
-                )
-            
-            if first:
-                base_domain = lit_domain 
-                min_dh_x = lit_domain.dhs[0] 
-                min_dh_z = lit_domain.dhs[1] 
-                origin_x = lit_domain._origins_in_domain_len_units[0]
-                first = False
-            else:
-                if not base_domain.is_equivalent(lit_domain):
-                    raise ("Not all domains have same spans, origins and/or unit config.")        
-                min_dh_x = min(min_dh_x, lit_domain.dhs[0])
-                min_dh_z = min(min_dh_x, lit_domain.dhs[1])
-                
-        return DiscretizedDomain2D(base_domain.spans[0], base_domain.spans[1],
-                                   min_dh_x, min_dh_z, base_domain.length_config, origin_x)
+        domains = iter(domain2d_list)
+        try:
+            base_domain = next(domains)
+        except StopIteration:
+            raise ValueError("Provide at least one domain.") from None
+        if not isinstance(base_domain, DiscretizedDomain2D):
+            raise TypeError("Entries of domain2d_list must be DiscretizedDomain2D instances.")
+
+        min_dx, min_dz = base_domain.dhs
+        for domain in domains:
+            if not isinstance(domain, DiscretizedDomain2D):
+                raise TypeError("Entries of domain2d_list must be DiscretizedDomain2D instances.")
+            if not base_domain.is_equivalent(domain):
+                raise ValueError("All domains must have the same spans, origins and length configuration.")
+            min_dx = min(min_dx, domain.dhs[0])
+            min_dz = min(min_dz, domain.dhs[1])
+
+        return base_domain.remesh(min_dx, min_dz)
         
     def is_equivalent(self, other):
         """Check span and unit equivalence."""

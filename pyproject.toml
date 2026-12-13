@@ -4,14 +4,17 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "modgen2d"
-version = "1.0.0"
+version = "1.0.1"
 description = "Stochastic generation of two-dimensional subsurface geologic models"
 readme = "README.md"
 requires-python = ">=3.11"
 
 authors = [
-    { name = "Sanish Bhochhibhoya", email = "sbhochhi@vt.edu" },
+    { name = "Sanish Bhochhibhoya" },
     { name = "Joseph P. Vantassel" },
+]
+maintainers = [
+    { name = "Sanish Bhochhibhoya", email = "sbhochhi@vt.edu" },
 ]
 license = "GPL-3.0-only"
 license-files = ["LICENSE.txt"]
@@ -38,13 +41,19 @@ Homepage = "https://github.com/geoimaging/modgen2d"
 Repository = "https://github.com/geoimaging/modgen2d"
 Issues = "https://github.com/geoimaging/modgen2d/issues"
 Documentation = "https://modgen2d.readthedocs.io/en/latest/"
+"Software archive" = "https://doi.org/10.5281/zenodo.25102033"
 
 [tool.setuptools.packages.find]
 include = ["modgen2d", "modgen2d.*"]
 namespaces = false
 
+[tool.pytest.ini_options]
+testpaths = ["test"]
+# Keep pytest's default exclusions and skip local scratch checkouts.
+norecursedirs = ["*.egg", ".*", "_darcs", "build", "CVS", "dist", "node_modules", "venv", "{arch}", "scratch"]
+
 [tool.ruff]
-include = ["modgen2d/**/*.py", "test/**/*.py"]
+include = ["modgen2d/**/*.py", "test/**/*.py", "examples/example*/*.py"]
 
 [tool.ruff.lint]
 select = ["E9", "F63", "F7", "F82"]

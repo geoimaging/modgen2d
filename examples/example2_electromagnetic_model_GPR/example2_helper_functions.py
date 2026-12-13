@@ -1,121 +1,178 @@
+"""Material sampling and spatial simulation for the electromagnetic examples."""
+
+from numbers import Integral, Real
+
 import modgen2d as mg2d
 import numpy as np
+import pandas as pd
 from scipy.stats import multivariate_normal, norm
 
-def add_features_from_pd(rng, ec_main_property_instance, dc_main_property_instance, corr_coeff, feature_id, pd_dataframe, cov_distribution = None, cov_type='cov'):
-    
-    # Get col_name for relevant limit values for both property X (ec) and Y (dc)
-    X_wet_a_colname, X_wet_b_colname = f"ec_wet_a", f"ec_wet_b" 
-    X_dry_a_colname, X_dry_b_colname = f"ec_dry_a", f"ec_dry_b" 
-    Y_wet_a_colname, Y_wet_b_colname = f"dc_wet_a", f"dc_wet_b" 
-    Y_dry_a_colname, Y_dry_b_colname = f"dc_dry_a", f"dc_dry_b" 
 
-    # Running the loop and adding property of each material for that feature
-    for material_name in pd_dataframe.index.tolist():
-        # print(material_name)
+def add_features_from_pd(
+    rng,
+    ec_main_property_instance,
+    dc_main_property_instance,
+    corr_coeff,
+    feature_id,
+    pd_dataframe,
+    cov_distribution=None,
+    cov_type="cov",
+):
+    """Set joint dielectric and conductivity mean distributions from a table.
 
-        # 
-        # NOTE: This generator takes properties of both main_properties (ec, and dc), and produces two values (Ec and dc) in a single go, unlike default random generators.
-        # Hence, additional post-processing is needed to adjust to format later.
-        
-        X_wet_a, X_wet_b = pd_dataframe[X_wet_a_colname].loc[material_name], pd_dataframe[X_wet_b_colname].loc[material_name]
-        X_dry_a, X_dry_b = pd_dataframe[X_dry_a_colname].loc[material_name], pd_dataframe[X_dry_b_colname].loc[material_name]
-        
-        Y_wet_a, Y_wet_b = pd_dataframe[X_wet_a_colname].loc[material_name], pd_dataframe[X_wet_b_colname].loc[material_name]
-        Y_dry_a, Y_dry_b = pd_dataframe[X_dry_a_colname].loc[material_name], pd_dataframe[X_dry_b_colname].loc[material_name]
+    Rows are indexed by material name. The `dc_wet_a`, `dc_wet_b`, `ec_wet_a`
+    and `ec_wet_b` columns give bounds for dimensionless relative permittivity
+    and conductivity in mS/m. Supply all four corresponding `*_dry_*`
+    bounds to distinguish dry material, or omit them to use one case for
+    both moisture conditions. Use `sample_gpr_properties` to sample both means
+    together for each lithological ID.
+    """
+    if ec_main_property_instance.main_property_name != "ec":
+        raise ValueError("The conductivity property must be named 'ec'.")
+    if dc_main_property_instance.main_property_name != "dc":
+        raise ValueError("The relative permittivity property must be named 'dc'.")
 
-        assert not pd.isna(wet_a), f"wet_a for {material_name} must be a number"
-        assert not pd.isna(wet_b), f"wet_a for {material_name} must be a number"
-        # wet_mean_distribution = mg2d.random_generators.Uniform(wet_a, wet_b, rng)
-        wet_mean_distribution = hCorrelatedUniformBivariateXLogY(X_wet_a, X_wet_b, Y_wet_a, Y_wet_b, corr_coeff, rng)  
-        wet_prop = mg2d.PropertyDistribution(main_property_name, wet_mean_distribution, cov_distribution, stdev_type=cov_type)
+    columns = {
+        case: [f"{prop}_{case}_{bound}" for prop in ("dc", "ec") for bound in ("a", "b")]
+        for case in ("wet", "dry")
+    }
+    for material_name, row in pd_dataframe.iterrows():
+        wet_bounds = row.reindex(columns["wet"])
+        dry_bounds = row.reindex(columns["dry"])
+        if wet_bounds.isna().any():
+            raise ValueError(f"{material_name}: all four wet bounds are required.")
+        if dry_bounds.isna().any() and not dry_bounds.isna().all():
+            raise ValueError(f"{material_name}: supply all four dry bounds or omit them.")
 
-        dry_mean_distribution = None
-        if pd.isna(X_dry_a) or pd.isna(X_dry_b) or pd.isna(Y_dry_b) or pd.isna(Y_dry_b): 
-            dry_prop = None
-        else:
-            # dry_mean_distribution = mg2d.random_generators.Uniform(dry_a, dry_b, rng)
-            dry_mean_distribution = CorrelatedUniformBivariateXLogY(X_dry_a, X_dry_b, Y_dry_a, Y_dry_b, corr_coeff, rng)
-            dry_prop = mg2d.PropertyDistribution(main_property_name, dry_mean_distribution, cov_distribution, stdev_type=cov_type)
-        
-        ec_main_property_instance.add_material_property_of_feature(feature_id, material_name, wet_prop, dry_prop)
+        available_bounds = [wet_bounds]
+        if not dry_bounds.isna().all():
+            available_bounds.append(dry_bounds)
+        dc_distributions = []
+        ec_distributions = []
+        for bounds in available_bounds:
+            joint_mean = CorrelatedUniformBivariateXLogY(
+                *bounds.astype(float), corr_coeff, rng
+            )
+            dc_distributions.append(
+                mg2d.PropertyDistribution("dc", joint_mean, cov_distribution, stdev_type=cov_type)
+            )
+            # The second mean from the joint draw replaces this scalar during sampling.
+            ec_distributions.append(
+                mg2d.PropertyDistribution(
+                    "ec", mg2d.random_generators.Constant(0), cov_distribution, stdev_type=cov_type
+                )
+            )
 
-
-        ### Repeat for 'dc'
-        ## But since 'dc' is already generated from the bivariate random generator above, so this is defined for a placeholder in sampled properties only.
-        # Note: right now, ec_main_property_instance will generate ['ec', 'dc'], but we need to post-process to have 'ec' and 'dc' on relevant properties. So, need a placeholder.
-
-        wet_mean_distribution = mg2d.random_generators.Constant(-999, rng)  # Filler to be replaced later
-        wet_prop = mg2d.PropertyDistribution(main_property_name, wet_mean_distribution, cov_distribution, stdev_type=cov_type)
-        dry_mean_distribution = None
-        if pd.isna(X_dry_a) or pd.isna(X_dry_b) or pd.isna(Y_dry_b) or pd.isna(Y_dry_b): 
-            dry_prop = None
-        else:
-            # dry_mean_distribution = mg2d.random_generators.Uniform(dry_a, dry_b, rng)
-            dry_mean_distribution = mg2d.random_generators.Constant(-999, rng)  # Filler to be replaced later
-            dry_prop = mg2d.PropertyDistribution(main_property_name, dry_mean_distribution, cov_distribution, stdev_type=cov_type)
-        
-        dc_main_property_instance.add_material_property_of_feature(feature_id, material_name, wet_prop, dry_prop)
+        dc_main_property_instance.add_material_property_of_feature(
+            feature_id, material_name, *dc_distributions
+        )
+        ec_main_property_instance.add_material_property_of_feature(
+            feature_id, material_name, *ec_distributions
+        )
 
     return ec_main_property_instance, dc_main_property_instance
 
-#================USER DEFINED RANDOM GENERATORS
-class CorrelatedUniformBivariateXLogY(mg2d.random_generators.RandomGeneratorAbstract):
-    def __init__(self, u_low_x, u_high_x, u_low_logy, u_high_logy, r_x_logy, rng=None):
-        """
-        Initializes a correlated uniform random generator using a Gaussian copula.
 
-        X  ~ Uniform(u_low_x, u_high_x)
-        log10(Y) ~ Uniform(log10(u_low_logy), log10(u_high_logy))
-        Corr(X, log10(Y)) = r_x_logy
-        
-        Parameters
-            u_low_x, u_high_x : float :  Range for Variable1.
-            u_low_logy, u_high_logy : float : Range for Variable2.
-            r : float : Correlation coefficient between Variable 1 and Variable 2.
-            r_comp_axis: string : Axes scale for correlation computation.
-                First element must be in {"x", "log10x"}, second in {"y", "log10y"}.
-                That is Options: ['x', 'y'], ['log10x', 'log10y'], ['log10x', 'y'], ['x', 'log10y']]
-        """
+def create_gpr_property_config(features_config, rng):
+    """Build the two example properties and their sand and PVC distributions."""
+    dc = mg2d.MainProperty("dc", features_config, description="Relative permittivity (dimensionless)")
+    ec = mg2d.MainProperty("ec", features_config, description="Electrical conductivity (mS/m)")
+    config = mg2d.MainPropertiesConfig(features_config)
+
+    sand = pd.DataFrame(
+        {
+            "dc_wet_a": [20], "dc_wet_b": [30],
+            "ec_wet_a": [0.1], "ec_wet_b": [1],
+            "dc_dry_a": [3], "dc_dry_b": [5],
+            "ec_dry_a": [0.01], "ec_dry_b": [0.01],
+        },
+        index=["sand"],
+    )
+    pvc = pd.DataFrame(
+        {"dc_wet_a": [3], "dc_wet_b": [5], "ec_wet_a": [0.001], "ec_wet_b": [0.001]},
+        index=["PVC"],
+    )
+    add_features_from_pd(
+        rng, ec, dc, 0.78, "def", sand, mg2d.random_generators.Constant(0.05)
+    )
+    add_features_from_pd(rng, ec, dc, 0.78, "U", pvc)
+    config.add_main_property(dc)
+    config.add_main_property(ec)
+    return config
+
+
+def sample_gpr_properties(config, lithological_domains):
+    """Sample one joint mean per lithological ID and moisture case."""
+    config.lock_and_generate_sample_properties(lithological_domains)
+    sampled = config.sampled_properties
+    for lit_id, cases in sampled["dc"].items():
+        for case in cases.keys():
+            # The custom random generator returns a pair: [dc, ec].
+            dc, ec = sampled["dc"][lit_id][case]["mean"][0]  
+            sampled["dc"][lit_id][case]["mean"] = float(dc)
+            sampled["ec"][lit_id][case]["mean"] = float(ec)
+    return sampled
+
+
+def simulate_gpr_profiles(collection):
+    """Apply one standardized spatial field to both electromagnetic properties."""
+    standardized_field = "_gpr_standardized"
+    collection.simulate_zvals_property_profile(standardized_field)
+    try:
+        for property_name in ("dc", "ec"):
+            collection.simulate_profile_from_zvals_property_profile(
+                property_name, standardized_field
+            )
+    finally:
+        collection.delete_simulated_property_profile(standardized_field)
+
+
+class CorrelatedUniformBivariateXLogY(mg2d.random_generators.RandomGeneratorAbstract):
+    """Draw paired values with uniform X and uniform log10(Y).
+
+    `r_x_logy` is the target Pearson correlation of X with log10(Y),
+    provided both marginals vary. The Gaussian copula uses latent
+    correlation `2 * sin(pi * r_x_logy / 6)` to achieve that target.
+    The correlation of a constant marginal is undefined. The optional
+    NumPy generator controls SciPy's draws.
+    """
+
+    def __init__(self, u_low_x, u_high_x, u_low_logy, u_high_logy, r_x_logy, rng=None):
+        super().__init__(rng)
+        if not np.isfinite((u_low_x, u_high_x, u_low_logy, u_high_logy)).all():
+            raise ValueError("Both sets of bounds must be finite.")
+        if u_low_x > u_high_x:
+            raise ValueError("X bounds must be ordered.")
+        if not 0 < u_low_logy <= u_high_logy:
+            raise ValueError("Y bounds must be positive and ordered.")
+        if not isinstance(r_x_logy, Real):
+            raise TypeError("Correlation coefficient must be a real number.")
+        if not -1 <= r_x_logy <= 1:
+            raise ValueError("Correlation coefficient must be between -1 and 1.")
+
         self.u_low_x = u_low_x
         self.u_high_x = u_high_x
         self.u_low_logy = u_low_logy
         self.u_high_logy = u_high_logy
-        
-        # --- means checks ---
-        if u_low_x > u_high_x:
-            raise ValueError("u_low_x must be < u_high_x")
-        if u_low_logy <= 0 or u_high_logy <= 0:
-            raise ValueError("Log-uniform variable must be strictly positive.")
-        if u_low_logy > u_high_logy:
-            raise ValueError("u_low_logy must be < u_high_logy")
-
-        # --- correlation checks ---
-        if not isinstance(r_x_logy, (int, float)):
-            raise TypeError("Correlation coefficient r must be a float or int.")
-        if not -1 <= r_x_logy <= 1:
-            raise ValueError(f"Correlation coefficient r must be between -1 and 1, got {r_x_logy}")
-            
         self.r_x_logy = r_x_logy
 
     def generate(self, size=1):
-        if isinstance(size, int):
-            n = size
-            out_shape = (size, 2)
-        else:
-            raise TypeError("size must be int")
-            
-        cov = [[1, self.r_x_logy], [self.r_x_logy, 1]]
-        z = multivariate_normal.rvs(mean=[0, 0], cov=cov, size=size)
-        u = norm.cdf(z)
-        u = u.reshape(-1, 2)
-        
-        x = self.u_low_x + (self.u_high_x - self.u_low_x) * u[:, 0]
-        logy = np.log10(self.u_low_logy) + (np.log10(self.u_high_logy) - np.log10(self.u_low_logy)) * u[:, 1]
-        y = 10 ** logy
-       
-        samples = np.column_stack((x, y))
-        return samples.reshape(out_shape)
+        if not isinstance(size, Integral):
+            raise TypeError("size must be an integer.")
+        if size < 0:
+            raise ValueError("size must be nonnegative.")
+
+        latent_correlation = 2 * np.sin(np.pi * self.r_x_logy / 6)
+        covariance = [[1, latent_correlation], [latent_correlation, 1]]
+        z = multivariate_normal.rvs(
+            mean=[0, 0], cov=covariance, size=size, random_state=self.rng
+        )
+        uniform = norm.cdf(z).reshape(-1, 2)
+        x = self.u_low_x + (self.u_high_x - self.u_low_x) * uniform[:, 0]
+        min_logy, max_logy = np.log10([self.u_low_logy, self.u_high_logy])
+        logy = min_logy + (max_logy - min_logy) * uniform[:, 1]
+        return np.column_stack((x, 10 ** logy))
+
 
 class Discrete2ContinuousPDF(mg2d.random_generators.DiscreteChoice):
     """

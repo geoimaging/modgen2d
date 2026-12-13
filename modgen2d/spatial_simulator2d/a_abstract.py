@@ -20,7 +20,7 @@ class SpatialSimulator2DAbstract(ABC):
         Constant value assigned to ignored lithological IDs.
     rng : numpy.random.Generator, optional
         Random number generator.
-    verbose: boolean, optional (default:False)
+    verbose : bool, default False
         Flag if print current stage of spatial simulation and if warn stdev_inconsistencies.
     """
     def __init__(self, params, simulated_val_for_ignored_lit_property=-99999, rng=None, verbose=False):
@@ -68,23 +68,22 @@ class SpatialSimulator2DAbstract(ABC):
 
         Parameters
         ----------
-        points : array-like, shape (n, 2)
-            List of (x, z) coordinates where the field must be evaluated.
+        points : array-like
+            Coordinates with shape ``(n, 2)`` in ``(x, z)`` order.
 
-        mean : float or sequence of 2 floats, default=0
-            mean = a_m + b_m*z
-            - If scalar → use this mean value for the entire field. b_m = 0
-            - If sequence of 2 numbers → [a_m, b_m]
+        mean : float or sequence of float, default 0
+            Constant mean ``a_m`` or the two values ``[a_m, b_m]`` for
+            ``a_m + b_m * z``.
 
         sigma : float or None
-            Standard deviation of the noise.
-            - If scalar → use for entire field.
-            - If None → sigma is not used in that simulator
+            Standard deviation of the noise across the field. The covariance
+            decomposition and GSTools simulators require a finite, nonnegative
+            scalar. ``ConstantSimulator`` accepts ``None`` and uses only the mean.
 
         Returns
         -------
-        numpy.ndarray, shape (n,)
-            Simulated field values at the given points.
+        numpy.ndarray
+            Simulated field values with shape ``(n,)``.
         """
         pass
 
@@ -114,8 +113,8 @@ class SpatialSimulator2DAbstract(ABC):
             Groundwater table depth.
         generate_non_spatial_profile : bool, default=False
             If True, generates zero-variance (non-spatial) fluctuations.
-        ignore_lithological_ids : list, default=['X']
-            Lithological IDs to ignore.
+        ignore_lithological_ids : list of str, optional
+            Lithological IDs to ignore. Defaults to ``["X"]``.
 
         Returns
         -------
@@ -186,7 +185,11 @@ class SpatialSimulator2DAbstract(ABC):
                 f"ERROR: Pivoted matrix shape mismatch. Check if all coordinates are covered."
                 f"Expected {layer_mat.shape}, got {simulated_2d.shape}"
             )
-        
+        if not np.isfinite(simulated_2d).all():
+            raise ValueError("Standardized simulation produced nonfinite values.")
+        if np.any((simulated_2d == simulated_val_for_ignored_lit_property)
+                  & ~np.isin(layer_mat, ignore_lithological_ids)):
+            raise ValueError("A standardized value equals the ignored lithology sentinel.")
         return simulated_2d
    
     def simulate_profile_from_zvals_lit_profile(self, simulated_zvals_lit_profile:np.ndarray, lithologicalDomain_class:LithologicalDomain2D,
@@ -205,8 +208,8 @@ class SpatialSimulator2DAbstract(ABC):
             Dictionary mapping layer IDs to their mean and stddev (wet/dry or both) properties.
         gwt_depth : float, optional
             Groundwater table depth (used for wet/dry classification).
-        ignore_lithological_ids : list, default=['X']
-            Lithological IDs to ignore.
+        ignore_lithological_ids : list of str, optional
+            Lithological IDs to ignore. Defaults to ``["X"]``.
 
         Returns
         -------
@@ -237,6 +240,8 @@ class SpatialSimulator2DAbstract(ABC):
         
         if gwt_z.shape != simulated_zvals_lit_profile.shape:
             raise TypeError("The shapes does not match. Provided simulated_zvals matrix does not match with provided lithological_domain2d_instance.")      
+        if not np.isfinite(simulated_zvals_lit_profile).all():
+            raise ValueError("The standardized profile contains nonfinite values.")
         
         # Convert matrix value into a standarized format
         vectorized_format = np.vectorize(f.format_value)
@@ -351,7 +356,7 @@ class SpatialSimulator2DAbstract(ABC):
                             warnings.warn(
                                 f"Layer {layer_id} (wet): sigma=0 but {np.sum(sim_values_wet != 0)} values are non-zero."
                             )
-                        elif s_wet != 0 and np.all(sim_values_wet == 0):
+                        elif s_wet != 0 and sim_values_wet.size and np.all(sim_values_wet == 0):
                             warnings.warn(
                                 f"Layer {layer_id} (wet): sigma={s_wet} but all simulated values are zero."
                             )
@@ -362,16 +367,22 @@ class SpatialSimulator2DAbstract(ABC):
                             warnings.warn(
                                 f"Layer {layer_id} (dry): sigma=0 but {np.sum(sim_values_dry != 0)} values are non-zero."
                             )
-                        elif s_dry != 0 and np.all(sim_values_dry == 0):
+                        elif s_dry != 0 and sim_values_dry.size and np.all(sim_values_dry == 0):
                             warnings.warn(
                                 f"Layer {layer_id} (dry): sigma={s_dry} but all simulated values are zero."
                             )
 
-        if np.isnan(mean_matrix).any() or np.isnan(mean_slope_with_depth_matrix).any() or np.isnan(stdev_matrix).any():
-            raise RuntimeError("NaN values remain in property matrices—processed_property_dict or ignore IDs may be inconsistent.")
-
-        simulated_2d = (mean_matrix + mean_slope_with_depth_matrix * z_coord_mat) + simulated_zvals_lit_profile * stdev_matrix
-        
+        if not all(np.isfinite(matrix).all() for matrix in (
+            mean_matrix, mean_slope_with_depth_matrix, stdev_matrix
+        )):
+            raise ValueError("Property means, depth trends and standard deviations contain nonfinite values.")
+        if np.any(stdev_matrix < 0):
+            raise ValueError("Calculated property standard deviations must be nonnegative.")
+        mean_field = self._mean_field(mean_matrix, mean_slope_with_depth_matrix, z_coord_mat)
+        simulated_2d = self._add_fluctuations(mean_field, stdev_matrix, simulated_zvals_lit_profile)
+        if np.any((simulated_2d == simulated_val_for_ignored_lit_property)
+                  & ~np.isin(layer_mat, ignore_lithological_ids)):
+            raise ValueError("A generated property value equals the ignored lithology sentinel.")
         return simulated_2d
 
     def simulate_profile_from_lithological_domain(self, lithologicalDomain_class:LithologicalDomain2D,  
@@ -388,8 +399,8 @@ class SpatialSimulator2DAbstract(ABC):
             Dictionary mapping layer IDs to their mean and stddev (wet/dry or both) properties.
         gwt_depth : float, optional
             Groundwater table depth (used for wet/dry classification).
-        ignore_lithological_ids : list, default=['X']
-            Lithological IDs to ignore.
+        ignore_lithological_ids : list of str, optional
+            Lithological IDs to ignore. Defaults to ``["X"]``.
 
         Returns
         -------
@@ -416,8 +427,8 @@ class SpatialSimulator2DAbstract(ABC):
 
         Parameters
         ----------
-        mean : float or sequence of length 2
-            Mean specification ``[a_m, b_m]`` or scalar.
+        mean : float or sequence of float
+            Scalar mean or the two values ``[a_m, b_m]``.
 
         Returns
         -------
@@ -431,10 +442,19 @@ class SpatialSimulator2DAbstract(ABC):
         else:
             # Expect list/tuple/array of length 2 → [a_m, b_m] for mean = a_m + b_m * z
             mean = np.asarray(mean)
-            if mean.size != 2:
+            if mean.shape != (2,):
                 raise ValueError("mean must be a scalar or a sequence of length 2")
             a_m = mean[0]
             b_m = mean[1]
+        if any(not isinstance(value, (int, float, np.integer, np.floating))
+               for value in (a_m, b_m)):
+            raise TypeError("mean and its slope must be real numbers.")
+        try:
+            finite = np.isfinite(a_m) and np.isfinite(b_m)
+        except TypeError as exc:
+            raise ValueError("mean and its slope must be in the supported numeric range.") from exc
+        if not finite:
+            raise ValueError("mean and its slope must be finite.")
         return a_m, b_m
     
     @staticmethod
@@ -444,8 +464,8 @@ class SpatialSimulator2DAbstract(ABC):
 
         Parameters
         ----------
-        points : array-like, shape (n, 2)
-            Coordinate array.
+        points : array-like
+            Coordinate array with shape ``(n, 2)``.
 
         Returns
         -------
@@ -460,10 +480,62 @@ class SpatialSimulator2DAbstract(ABC):
             raise ValueError("points must be an (N, 2) numeric array.")
 
         # Must be numeric
-        if not np.issubdtype(pts.dtype, np.number):
+        if not (np.issubdtype(pts.dtype, np.integer) or np.issubdtype(pts.dtype, np.floating)):
             raise TypeError("points array must contain only numeric values (int or float).")
+        if not np.isfinite(pts).all():
+            raise ValueError("points must contain only finite coordinates.")
 
         return pts
+
+    @staticmethod
+    def _check_sigma(sigma):
+        if isinstance(sigma, (bool, np.bool_)) or not isinstance(
+            sigma, (int, float, np.integer, np.floating)
+        ):
+            raise TypeError("sigma must be a real numeric scalar.")
+        try:
+            sigma = float(sigma)
+        except OverflowError as exc:
+            raise ValueError("sigma must be finite and nonnegative.") from exc
+        if not np.isfinite(sigma) or sigma < 0:
+            raise ValueError("sigma must be finite and nonnegative.")
+        return sigma
+
+    @staticmethod
+    def _mean_field(mean, slope, depth):
+        try:
+            with np.errstate(over="raise", invalid="raise"):
+                product = np.multiply(slope, depth)
+                field = np.add(mean, product)
+        except OverflowError as exc:
+            raise ValueError("The depth-dependent mean field exceeds the integer range.") from exc
+        except FloatingPointError as exc:
+            raise ValueError("The depth-dependent mean field contains nonfinite values.") from exc
+        if np.issubdtype(product.dtype, np.integer) and field.size:
+            # Python integers make the comparison exact even when NumPy wraps.
+            exact_product = np.asarray(slope).astype(object) * np.asarray(depth).astype(object)
+            if np.issubdtype(field.dtype, np.integer):
+                exact_field = np.asarray(mean).astype(object) + exact_product
+                overflowed = not np.array_equal(field.astype(object), exact_field)
+            else:
+                # Promotion to a floating field can hide an already-wrapped product.
+                overflowed = not np.array_equal(product.astype(object), exact_product)
+            if overflowed:
+                raise ValueError("The depth-dependent mean field exceeds the integer range.")
+        if not np.isfinite(field).all():
+            raise ValueError("The depth-dependent mean field contains nonfinite values.")
+        return field
+
+    @staticmethod
+    def _add_fluctuations(mean, sigma, standardized):
+        try:
+            with np.errstate(over="raise", invalid="raise"):
+                field = mean + sigma * standardized
+        except FloatingPointError as exc:
+            raise ValueError("The simulated property field contains nonfinite values.") from exc
+        if not np.isfinite(field).all():
+            raise ValueError("The simulated property field contains nonfinite values.")
+        return field
     
     @property
     def get_config(self):
@@ -496,7 +568,7 @@ class SpatialSimulator2DAbstract(ABC):
 
         Returns
         -------
-        SpatialSimulator2D
+        SpatialSimulator2DAbstract
             Reconstructed simulator instance.
         """
         if not isinstance(config_dict, dict):
@@ -506,8 +578,7 @@ class SpatialSimulator2DAbstract(ABC):
               
             params = config_dict['params']
             simulated_val_for_ignored_lit_property = config_dict['simulated_val_for_ignored_lit_property']
-            rng = np.random.default_rng()
-            rng.bit_generator.state = config_dict['rng_state']
+            rng = f.restore_rng(config_dict['rng_state'])
 
             allow_simulation = config_dict['allow_simulation']
             verbose = config_dict['verbose']

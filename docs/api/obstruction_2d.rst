@@ -8,3 +8,5 @@ Obstruction2D
    :inherited-members:
    :undoc-members:
    :show-inheritance:
+
+.. autoclass:: _Obstruction2DShapeFunctions

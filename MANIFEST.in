@@ -1,2 +1,7 @@
 include test/*.py
 include test/data/*.npz
+include CITATION.cff
+include CHANGELOG.md
+recursive-include docs *.rst *.py
+recursive-include examples *.py *.ipynb *.csv
+global-exclude *-checkpoint.ipynb

@@ -4,17 +4,42 @@ of geotechnical properties over lithological domains.
 
 This is the main file of modgen2d that holds all the model objects, save and load them.
 """
-import h5py
 import warnings
-# from IPython.display import clear_output
+from contextlib import contextmanager
+from os import PathLike, fsdecode, replace
+from pathlib import Path
+from tempfile import NamedTemporaryFile
+
+import h5py
 import numpy as np
+
 import modgen2d.general_functions as f
-from modgen2d.spatial_simulator2d import CovarianceDecompositionSimulator, SpatialSimulator2DAbstract, load_simulator_from_config    
+from modgen2d.spatial_simulator2d import SpatialSimulator2DAbstract, load_simulator_from_config
 from modgen2d.generated_model2d import GeneratedModel2D
 from modgen2d.lithological_domain2d import LithologicalDomain2DCollection, LithologicalDomain2DReadOnly
 from modgen2d.main_properties import MainPropertiesConfig
 from modgen2d.interface.global_soil_interface_config import GlobalSoilInterfaceConfig
 from modgen2d.metadata import __version__
+
+@contextmanager
+def _open_hdf5_output(file_name):
+    """Replace a path-based export only after the complete HDF5 file closes."""
+    if not isinstance(file_name, (str, bytes, PathLike)):
+        with h5py.File(file_name, 'w') as handle:
+            yield handle
+        return
+
+    target = Path(fsdecode(file_name)).resolve()
+    with NamedTemporaryFile(dir=target.parent, prefix='.modgen2d-', suffix='.h5', delete=False) as temporary:
+        staging = Path(temporary.name)
+    try:
+        with h5py.File(staging, 'w') as handle:
+            yield handle
+        if target.exists():
+            staging.chmod(target.stat().st_mode)
+        replace(staging, target)
+    finally:
+        staging.unlink(missing_ok=True)
 
 class GeneratedProfileCollection2DReadOnly:
     """
@@ -56,10 +81,16 @@ class GeneratedProfileCollection2DReadOnly:
         self._read_only = False # Initially read_only flag is False.
         
         gwt = lithological_domain2d_collection.gwt_depth
+        ignored_value = spatial_simulator2d_instance.simulated_val_for_ignored_lit_property
         for set_name, lit_domain in lithological_domain2d_collection.lit_domain_set.items():
-            self._generated_model2d_set[set_name] = GeneratedModel2D(lit_domain, gwt, self._lit_id2material_dict)
+            self._generated_model2d_set[set_name] = GeneratedModel2D(
+                lit_domain, gwt, self._lit_id2material_dict, ignored_value
+            )
 
-        self._merged_generated_model2d = GeneratedModel2D(lithological_domain2d_collection.merged_lit_domain, gwt, self._lit_id2material_dict)
+        self._merged_generated_model2d = GeneratedModel2D(
+            lithological_domain2d_collection.merged_lit_domain,
+            gwt, self._lit_id2material_dict, ignored_value,
+        )
         
     @property
     def generated_properties_list(self):
@@ -150,23 +181,15 @@ class GeneratedProfileCollection2DReadOnly:
         """
         return self._merged_generated_model2d
     
-    @property
     def get_simulated_profiles(self, set_name):
-        """Get simulated profiles dictionary for a given set name."""
-        if set_name is None:
-            return self.merged_generated_model2d.simulated_profiles
-        return self.generated_model2d_set[set_name].simulated_profiles
+        """Get the simulated profiles for a set or for the merged model if None."""
+        return self.get_generated_model2d(set_name).simulated_profiles
 
     @property
     def get_simulated_properties(self):
-        """Get keys of the simulated properties (from first set)."""
-        keys = self.generated_model2d_set.keys()
-        first_key = next(iter(keys), None)
-
-        if first_key is None:
-            return None
-
-        return self.generated_model2d_set[first_key].simulated_profiles.keys()
+        """Get the simulated property names, including for a merged-only model."""
+        first_model = next(iter(self.generated_model2d_set.values()), self.merged_generated_model2d)
+        return first_model.simulated_profiles.keys() if first_model is not None else None
     
     def check(self):
         """
@@ -193,16 +216,13 @@ class GeneratedProfileCollection2DReadOnly:
                 f"got {sorted(lit_orders)}"
             )
         
-        first = True
+        gwt_depth = self._merged_generated_model2d.gwt_depth
         for set_name, gen_model2d in self._generated_model2d_set.items():
-            if first:
-                gwt_depth = gen_model2d.gwt_depth
-            else:
-                if gwt_depth != gen_model2d.gwt_depth:
-                    raise ValueError(
-                        f"Inconsistent gwt_depth across generated models: "
-                        f"{gwt_depth} != {gen_model2d.gwt_depth}"
-                    )
+            if gwt_depth != gen_model2d.gwt_depth:
+                raise ValueError(
+                    f"Inconsistent gwt_depth across generated models: "
+                    f"{gwt_depth} != {gen_model2d.gwt_depth}"
+                )
             
             if simulated_val_for_ignored_lit_property != gen_model2d.simulated_val_for_ignored_lit_property:
                 raise ValueError(
@@ -211,7 +231,7 @@ class GeneratedProfileCollection2DReadOnly:
                         f"found {gen_model2d.simulated_val_for_ignored_lit_property}."
                     )
                 
-            simulated_properties_each = set(self.generated_model2d_set[set_name].simulated_profiles.keys())
+            simulated_properties_each = gen_model2d.simulated_profiles.keys()
             if simulated_properties_each != simulated_properties:
                 raise ValueError(
                     f"Simulated properties mismatch for set '{set_name}'. "
@@ -221,7 +241,12 @@ class GeneratedProfileCollection2DReadOnly:
                 
             gen_model2d.check(ignore_lithological_ids=['X'], allow_ignored_lit_property=gen_model2d.lit_order!=0)
             
-        self._merged_generated_model2d.check(ignore_lithological_ids=['X'], allow_ignored_lit_property=False)
+        merged = self._merged_generated_model2d
+        if merged.simulated_val_for_ignored_lit_property != simulated_val_for_ignored_lit_property:
+            raise ValueError("The merged profile and simulator use different ignored values.")
+        if merged.simulated_profiles.keys() != simulated_properties:
+            raise ValueError("The merged model and its sets have different simulated properties.")
+        merged.check(ignore_lithological_ids=['X'], allow_ignored_lit_property=False)
         
     def get_ordered_set_names_dict(self):
         """
@@ -229,9 +254,9 @@ class GeneratedProfileCollection2DReadOnly:
 
         Returns
         -------
-        tuple[dict[int, str], dict[str, LithologicalDomain2D]]
-            Ordered mapping of lithological order to set name and
-            corresponding lithological domains.
+        tuple of dict
+            Map from lithological order to set name, followed by a map from
+            set name to its lithological domain.
         """
         # Get ordered and lit_domain_set
         ordered_set_names_dict = {}
@@ -309,41 +334,60 @@ class GeneratedProfileCollection2DReadOnly:
         """
         if not isinstance(config_dict, dict):
             raise TypeError("Expected a dictionary.")
-        # try:
-        
-        if config_dict['_read_only'] is True and read_only is False:
+        if config_dict['_read_only'] and not read_only:
             raise ValueError("Given config_dict is intended for read_only = True, but attempted to read in read_only = False mode.")
-        
-        val = config_dict.get('_generated_model2d_set')
-        if val is None and read_only is True:
-            raise ValueError("Provided generated_model2d as None. Non-read_only (i.e., read_only = False) cannot be used for such cases.")
-        
-        obj = cls.__new__(cls) 
+        set_configs = config_dict.get('_generated_model2d_set')
+        if not set_configs and not read_only:
+            raise ValueError("Editable loading requires the individual generated model sets.")
+
+        obj = cls.__new__(cls)
         obj._read_only = read_only
         obj._generated_properties_list = config_dict['properties_metadata']['_generated_properties_list']
         obj._lit_id2material_dict = config_dict['properties_metadata']['_lit_id2material_dict']
         obj._main_properties_unique_code = config_dict['properties_metadata']['_main_properties_unique_code']
         obj._sampled_properties = config_dict['properties_metadata']['_sampled_properties']
         obj._spatial_simulator2d_instance = load_simulator_from_config(config_dict['_spatial_simulator2d_instance'])
-       # CovarianceDecompositionSimulator.from_config(config_dict['_spatial_simulator2d_instance'])
-
-        expected = CovarianceDecompositionSimulator.__name__
-        actual = config_dict['_spatial_simulator2d_instance']['simulator_type_name']
-        if expected != actual:
-            warnings.warn(f"Loaded GeneratedProfileCollection2D have mismatched spatial simulator. Use .change_spatial_simulator_type({expected})",
-            RuntimeWarning
+        ignored_value = obj._spatial_simulator2d_instance.simulated_val_for_ignored_lit_property
+        models = {
+            name: GeneratedModel2D.from_config(
+                model_config, read_only=read_only, default_ignored_value=ignored_value
+            )
+            for name, model_config in (set_configs or {}).items()
+        }
+        # Group members in older HDF5 files are read in lexical order.
+        obj._generated_model2d_set = dict(sorted(models.items(), key=lambda item: item[1].lit_order))
+        merged_config = config_dict['_merged_generated_model2d']
+        obj._merged_generated_model2d = (
+            GeneratedModel2D.from_config(
+                merged_config, read_only=read_only, default_ignored_value=ignored_value
+            )
+            if merged_config is not None else None
         )
-        
-        obj._generated_model2d_set = {}  
-        if val is not None:
-            for key, val in val.items():
-                obj._generated_model2d_set[key] = GeneratedModel2D.from_config(val)
-        
-        if config_dict['_merged_generated_model2d'] is None:
-            obj._merged_generated_model2d = config_dict['_merged_generated_model2d']
-        else:
-            obj._merged_generated_model2d = GeneratedModel2D.from_config(config_dict['_merged_generated_model2d'])
+        if check_merged:
+            obj._check_saved_merge()
         return obj
+
+    def _check_saved_merge(self):
+        """Validate the saved merge against its original grid and per-set profiles."""
+        if self._merged_generated_model2d is None:
+            raise ValueError("This collection has no merged model to validate.")
+        self.check()
+        if not self._generated_model2d_set:
+            return
+
+        merged = self._merged_generated_model2d
+        for name, profile in merged.simulated_profiles.items():
+            expected = None
+            for model in self._generated_model2d_set.values():
+                expected = GeneratedProfileCollection2D.get_merged_simulated_profile(
+                    current_merged_lit_domain=merged.lit_domain,
+                    current_merged_simulated_profile=expected,
+                    to_merge_lit_domain=model.lit_domain,
+                    to_merge_simulated_profile=model.simulated_profiles[name],
+                    simulated_val_for_ignored_lit_property=model.simulated_val_for_ignored_lit_property,
+                )
+            if not np.array_equal(profile, expected):
+                raise ValueError(f"Saved merged profile {name!r} differs from its ordered sets.")
 
     def save_to_hdf5(self, file_name, hdf5_compression_level=6):
         """
@@ -364,7 +408,7 @@ class GeneratedProfileCollection2DReadOnly:
             'gen_model_2d_collection': self.get_config
         }
         
-        with h5py.File(file_name, 'w') as hf:
+        with _open_hdf5_output(file_name) as hf:
             save_dict_to_hdf5(to_save_dict, hf, compression_level=hdf5_compression_level)
             
         print(f"Data saved to {file_name}")
@@ -386,20 +430,20 @@ class GeneratedProfileCollection2DReadOnly:
         """
         self.check()
         state_dict = self.get_config.copy()
+        state_dict['_read_only'] = True
         if save_merged_only:
             state_dict.pop('_generated_model2d_set', None)
                 
         to_save_dict = {
             'modgen2d_version': __version__,
             'save_read_only': True,
-            'global_interface_config': GlobalSoilInterfaceConfig.get_config,
             'gen_model_2d_collection': state_dict
         }
         
-        if not save_interface:
-            to_save_dict.pop('global_interface_config')
+        if save_interface:
+            to_save_dict['global_interface_config'] = GlobalSoilInterfaceConfig.get_config
             
-        with h5py.File(file_name, 'w') as hf:
+        with _open_hdf5_output(file_name) as hf:
             save_dict_to_hdf5(to_save_dict, hf, compression_level=hdf5_compression_level)
         
         print(f"Data saved to {file_name}")
@@ -421,10 +465,10 @@ class GeneratedProfileCollection2DReadOnly:
         save_properties_metadata : bool, optional
             Include property metadata, default False.
         hdf5_compression_level : int, optional
-            GZIP compression level (0–9), default is 6 (0 means no compression).
+            GZIP compression level (0–9), default 0 (no compression).
         """
         self.check()
-        with h5py.File(file_name, 'w') as hf:
+        with _open_hdf5_output(file_name) as hf:
             to_save_dict = {
                 'modgen2d_version': __version__,
             }
@@ -458,7 +502,7 @@ class GeneratedProfileCollection2DReadOnly:
             if not save_properties_metadata:
                 merged_generated_model2d_dict.pop('properties_metadata')
             
-            if save_lithological_domain:
+            if not save_lithological_domain:
                 merged_generated_model2d_dict.pop('lit_domain')
 
             save_dict_to_hdf5(merged_generated_model2d_dict, dict_group, compression_level=hdf5_compression_level)
@@ -471,15 +515,15 @@ class GeneratedProfileCollection2DReadOnly:
                     dict_group = dict3_group.create_group(keys)
                     
                     merged_generated_model2d_dict = {
-                        'properties_metadata': state_dict[keys]['properties_metadata'],
-                        'lit_domain': state_dict[keys]['lit_domain'],
-                        'simulated_profiles': state_dict[keys]['simulated_profiles'],
+                        'properties_metadata': values['properties_metadata'],
+                        'lit_domain': values['lit_domain'],
+                        'simulated_profiles': values['simulated_profiles'],
                     }
                     
                     if not save_properties_metadata:
                         merged_generated_model2d_dict.pop('properties_metadata')
                     
-                    if save_lithological_domain:
+                    if not save_lithological_domain:
                         merged_generated_model2d_dict.pop('lit_domain')
                     
                     save_dict_to_hdf5(merged_generated_model2d_dict, dict_group, compression_level=hdf5_compression_level)
@@ -601,44 +645,35 @@ class GeneratedProfileCollection2D(GeneratedProfileCollection2DReadOnly):
         if zvals_property_name in self.get_simulated_properties:
             raise ValueError(f"{zvals_property_name} already generated. Generated Keys: {self.get_simulated_properties}")
              
-        for order_id, set_name in enumerate(self.generated_model2d_set.keys()):
-            
-            generated_model_instance = self.generated_model2d_set[set_name]
-            if not isinstance(generated_model_instance, GeneratedModel2D):
-                raise TypeError(f"All models in model set must be GeneratedModel2D instance. Issue in {set_name}")
-            
-            lit_domain = generated_model_instance.lit_domain
-            
-            #Check order_id and check locked
-            
-            gwt_depth = generated_model_instance.gwt_depth
-            #TODO make sure??
-            
-            if (generated_model_instance.simulated_val_for_ignored_lit_property != self.spatial_simulator2d_instance.simulated_val_for_ignored_lit_property):
-                raise ValueError(
-                    f"Inconsistent simulated_val_for_ignored_lit_property: "
-                    f"{generated_model_instance.simulated_val_for_ignored_lit_property} "
-                    f"!= {self.spatial_simulator2d_instance.simulated_val_for_ignored_lit_property}"
+        ordered_sets, _ = self.get_ordered_set_names_dict()
+        simulator = self.spatial_simulator2d_instance
+        rng_state = simulator.rng.bit_generator.state
+        sentinel = simulator.simulated_val_for_ignored_lit_property
+        profiles = {}
+        merged_profile = None
+        try:
+            for set_name in ordered_sets.values():
+                model = self.generated_model2d_set[set_name]
+                if model.simulated_val_for_ignored_lit_property != sentinel:
+                    raise ValueError(f"Inconsistent ignored-lithology sentinel in set {set_name!r}.")
+                profile = simulator.simulate_zvals_lit_profile_from_lithological_domain(
+                    model.lit_domain, model.gwt_depth, generate_non_spatial_profile, ignore_lithological_ids
                 )
-            
-            simulated_profile = self.spatial_simulator2d_instance.simulate_zvals_lit_profile_from_lithological_domain(
-                lit_domain, gwt_depth, generate_non_spatial_profile, ignore_lithological_ids
-            )
-            self._generated_model2d_set[set_name].simulated_profiles[zvals_property_name] = simulated_profile
-            
-            merged_lit_domain = self.merged_generated_model2d.lit_domain
-            if order_id==0:
-                simulated_profile_merged = None
-                
-            simulated_profile_merged = self.get_merged_simulated_profile(
-                current_merged_lit_domain=merged_lit_domain, current_merged_simulated_profile=simulated_profile_merged,
-                to_merge_lit_domain = lit_domain, to_merge_simulated_profile=simulated_profile, 
-                simulated_val_for_ignored_lit_property=generated_model_instance.simulated_val_for_ignored_lit_property
+                if not np.isfinite(profile).all():
+                    raise ValueError(f"Standardized profile in set {set_name!r} contains nonfinite values.")
+                profiles[set_name] = profile
+                merged_profile = self.get_merged_simulated_profile(
+                    self.merged_generated_model2d.lit_domain, merged_profile,
+                    model.lit_domain, profile, sentinel,
                 )
-            
-        # self.check_simulated_profile(simulated_profile_merged)
-        self._merged_generated_model2d.simulated_profiles[zvals_property_name] = simulated_profile_merged
-    
+        except Exception:
+            simulator.rng.bit_generator.state = rng_state
+            raise
+
+        for set_name, profile in profiles.items():
+            self.generated_model2d_set[set_name].simulated_profiles[zvals_property_name] = profile
+        self.merged_generated_model2d.simulated_profiles[zvals_property_name] = merged_profile
+
     def simulate_profile_from_zvals_property_profile(self, main_property_name, zvals_property_name, 
                                             ignore_lithological_ids=['X'], 
                                             min_val = None, max_val = None, warn_cliping = False):
@@ -675,51 +710,38 @@ class GeneratedProfileCollection2D(GeneratedProfileCollection2DReadOnly):
         if main_property_name in self.get_simulated_properties:
             raise ValueError(f"{main_property_name} already generated. Generated Keys: {self.get_simulated_properties}")
              
-        for order_id, set_name in enumerate(self.generated_model2d_set.keys()):
-            
-            generated_model_instance = self.generated_model2d_set[set_name]
-            if not isinstance(generated_model_instance, GeneratedModel2D):
-                raise TypeError(f"All models in model set must be GeneratedModel2D instance. Issue in {set_name}")
-            
-            lit_domain = generated_model_instance.lit_domain
-            #Check order_id and check locked
-            
-            gwt_depth = generated_model_instance.gwt_depth
-            #TODO make sure??
-            
-            simulated_zvals_lit_profile = self._generated_model2d_set[set_name].simulated_profiles[zvals_property_name]
-            processed_property_dict = self.sampled_properties[main_property_name]
-            
-            if (generated_model_instance.simulated_val_for_ignored_lit_property != self.spatial_simulator2d_instance.simulated_val_for_ignored_lit_property):
-                raise ValueError(
-                    f"Inconsistent simulated_val_for_ignored_lit_property: "
-                    f"{generated_model_instance.simulated_val_for_ignored_lit_property} "
-                    f"!= {self.spatial_simulator2d_instance.simulated_val_for_ignored_lit_property}"
-                )
-                
-            simulated_profile = self.spatial_simulator2d_instance.simulate_profile_from_zvals_lit_profile(
-                simulated_zvals_lit_profile, lit_domain,
-                processed_property_dict, gwt_depth,
+        ordered_sets, _ = self.get_ordered_set_names_dict()
+        simulator = self.spatial_simulator2d_instance
+        sentinel = simulator.simulated_val_for_ignored_lit_property
+        processed_property_dict = sampled_properties[main_property_name]
+        profiles = {}
+        merged_profile = None
+        for set_name in ordered_sets.values():
+            model = self.generated_model2d_set[set_name]
+            if model.simulated_val_for_ignored_lit_property != sentinel:
+                raise ValueError(f"Inconsistent ignored-lithology sentinel in set {set_name!r}.")
+            simulated_profile = simulator.simulate_profile_from_zvals_lit_profile(
+                model.simulated_profiles[zvals_property_name], model.lit_domain,
+                processed_property_dict, model.gwt_depth,
                 ignore_lithological_ids=ignore_lithological_ids,
-                )
-            
-            simulated_profile = self.clip_simulated_profile(simulated_profile, min_val, max_val, generated_model_instance.simulated_val_for_ignored_lit_property, warn_cliping)      
-            self._generated_model2d_set[set_name].simulated_profiles[main_property_name] = simulated_profile
-            
-            merged_lit_domain = self.merged_generated_model2d.lit_domain
-            if order_id==0:
-                simulated_profile_merged = None
-                
-            simulated_profile_merged = self.get_merged_simulated_profile(
-                current_merged_lit_domain=merged_lit_domain, current_merged_simulated_profile=simulated_profile_merged,
-                to_merge_lit_domain = lit_domain, to_merge_simulated_profile=simulated_profile, 
-                simulated_val_for_ignored_lit_property=generated_model_instance.simulated_val_for_ignored_lit_property)
-            
-        # self.check_simulated_profile(simulated_profile_merged)
-        simulated_profile_merged = self.clip_simulated_profile(simulated_profile_merged, 
-                                                               min_val, max_val, generated_model_instance.simulated_val_for_ignored_lit_property, raise_error=True)      
-        
-        self._merged_generated_model2d.simulated_profiles[main_property_name] = simulated_profile_merged
+            )
+            profile = self.clip_simulated_profile(
+                simulated_profile, min_val, max_val, warn=warn_cliping,
+                simulated_val_for_ignored_lit_property=sentinel,
+            )
+            profiles[set_name] = profile
+            merged_profile = self.get_merged_simulated_profile(
+                self.merged_generated_model2d.lit_domain, merged_profile,
+                model.lit_domain, profile, sentinel,
+            )
+
+        self.clip_simulated_profile(
+            merged_profile, min_val, max_val,
+            simulated_val_for_ignored_lit_property=sentinel, raise_error=True,
+        )
+        for set_name, profile in profiles.items():
+            self.generated_model2d_set[set_name].simulated_profiles[main_property_name] = profile
+        self.merged_generated_model2d.simulated_profiles[main_property_name] = merged_profile
 
     @staticmethod
     def clip_simulated_profile(simulated_profile, min_val=None, max_val=None, warn=False,
@@ -747,39 +769,43 @@ class GeneratedProfileCollection2D(GeneratedProfileCollection2DReadOnly):
         np.ndarray
             The clipped profile array.
         """
-        simulated_profile = np.array(simulated_profile)  # ensure NumPy array
+        for name, bound in (("min_val", min_val), ("max_val", max_val)):
+            if bound is not None:
+                if isinstance(bound, (bool, np.bool_)) or not isinstance(
+                    bound, (int, float, np.integer, np.floating)
+                ):
+                    raise AssertionError(f"{name} must be a real numeric scalar.")
+                if not np.isfinite(bound):
+                    raise ValueError(f"{name} must be finite.")
+        if min_val is not None and max_val is not None and min_val > max_val:
+            raise ValueError("min_val must be less than or equal to max_val.")
 
-        # Determine min and max if not provided
-        valid_mask = simulated_profile != simulated_val_for_ignored_lit_property
-        
-        if min_val is not None:
-            assert isinstance(min_val, (int, float)), f"min_val must be a float/int. Provided {type(min_val)} : {min_val}"
-        else:
-            min_val = np.min(simulated_profile[valid_mask])
-            
-        if max_val is not None:
-            assert isinstance(max_val, (int, float)), f"max_val must be a float/int. Provided {type(max_val)} : {max_val}"
-        else:
-            max_val = np.max(simulated_profile[valid_mask])
-        
-        # Check values outside the clipping range (ignoring special values)
-        values_outside_range = np.sum((simulated_profile[valid_mask] < min_val) | 
-                                    (simulated_profile[valid_mask] > max_val))
+        profile = np.asarray(simulated_profile)
+        if not np.isfinite(profile).all():
+            raise ValueError("Simulated profile contains nonfinite values.")
+        valid = profile != simulated_val_for_ignored_lit_property
+        values = profile[valid]
+        below = np.count_nonzero(values < min_val) if min_val is not None else 0
+        above = np.count_nonzero(values > max_val) if max_val is not None else 0
+        if not (below or above):
+            return profile.copy()
 
-        if values_outside_range > 0:
-            msg = f"{values_outside_range} values were clipped to the range [{min_val}, {max_val}]. " \
-                f"Actual Range [{np.min(simulated_profile[valid_mask])}, {np.max(simulated_profile[valid_mask])}]"
-            if warn:
-                warnings.warn("Warning: " + msg)
-            if raise_error:
-                raise ValueError(msg)
-        
-        # Clip only the valid values
-        clipped_profile = simulated_profile.copy()
-        clipped_profile[valid_mask] = np.clip(simulated_profile[valid_mask], min_val, max_val)
-        
-        return clipped_profile
-        
+        msg = (
+            f"{below + above} values fall outside the clipping bounds [{min_val}, {max_val}]. "
+            f"Actual range [{values.min()}, {values.max()}]."
+        )
+        if raise_error:
+            raise ValueError(msg)
+        clipped = np.clip(values, min_val, max_val)
+        if np.any(clipped == simulated_val_for_ignored_lit_property):
+            raise ValueError("Clipping maps valid values to the ignored lithology sentinel.")
+        if warn:
+            warnings.warn(msg, stacklevel=2)
+
+        result = profile.astype(clipped.dtype, copy=True)
+        result[valid] = clipped
+        return result
+
     def simulate_property_profile(
         self, main_property_name, 
         ignore_lithological_ids=['X'], 
@@ -804,25 +830,33 @@ class GeneratedProfileCollection2D(GeneratedProfileCollection2DReadOnly):
         warn_cliping : bool, optional
             Whether to warn if values are clipped. Default False.
         """
-        for trial in range(10000):
-            zvals_property_name = f"___z_vals_{trial}"
-            if zvals_property_name not in self.get_simulated_properties:
-                break
-       
+        existing_names = set(self.get_simulated_properties) | self.sampled_properties.keys()
+        trial = 0
+        while f"___z_vals_{trial}" in existing_names:
+            trial += 1
+        zvals_property_name = f"___z_vals_{trial}"
+        rng = self.spatial_simulator2d_instance.rng
+        rng_state = rng.bit_generator.state
         self.simulate_zvals_property_profile(
-            zvals_property_name, generate_non_spatial_profile=False, 
-            ignore_lithological_ids=ignore_lithological_ids)
-        
-        self.simulate_profile_from_zvals_property_profile(
-            main_property_name, zvals_property_name, 
-            ignore_lithological_ids=ignore_lithological_ids, 
-            min_val = min_val, max_val = max_val, warn_cliping = warn_cliping)
-        
-        self.delete_simulated_property_profile(zvals_property_name)
-    
+            zvals_property_name, generate_non_spatial_profile=False,
+            ignore_lithological_ids=ignore_lithological_ids,
+        )
+        try:
+            self.simulate_profile_from_zvals_property_profile(
+                main_property_name, zvals_property_name,
+                ignore_lithological_ids=ignore_lithological_ids,
+                min_val=min_val, max_val=max_val, warn_cliping=warn_cliping,
+            )
+        except Exception:
+            rng.bit_generator.state = rng_state
+            raise
+        finally:
+            self.delete_simulated_property_profile(zvals_property_name)
+
     @classmethod
-    def from_config(cls, config_dict):
-        return super().from_config(config_dict, read_only=False, check_merged=True)
+    def from_config(cls, config_dict, check_merged=True):
+        """Restore an editable collection and validate its saved merge by default."""
+        return super().from_config(config_dict, read_only=False, check_merged=check_merged)
         
 def save_dict_to_hdf5(d, parent_group, compression_level=6):
     """
@@ -835,54 +869,32 @@ def save_dict_to_hdf5(d, parent_group, compression_level=6):
     parent_group : h5py.Group
         HDF5 group to save into.
     compression_level : int, optional
-        GZIP compression level (0–9), default 0.
+        GZIP compression level (0–9), default 6.
     """
     for key, value in d.items():
         if isinstance(value, dict):
-            # Create a subgroup for nested dictionaries
             group = parent_group.create_group(key)
             save_dict_to_hdf5(value, group, compression_level)
+        elif value is None:
+            dataset = parent_group.create_dataset(key, data='__None__')
+            dataset.attrs['modgen2d_encoding'] = 'none'
+        elif isinstance(value, str) and value == '__None__':
+            dataset = parent_group.create_dataset(key, data=value)
+            dataset.attrs['modgen2d_encoding'] = 'text'
+        elif isinstance(value, (int, np.integer)) and not -(2**63) <= int(value) < 2**64:
+            # NumPy bit generators such as PCG64 use integer states wider than HDF5.
+            dataset = parent_group.create_dataset(key, data=str(value))
+            dataset.attrs['modgen2d_encoding'] = 'python_integer'
+        elif isinstance(value, (np.ndarray, list, tuple)):
+            array = np.asarray(value)
+            if array.dtype.kind in {"U", "O"}:
+                array = convert_string_array_for_hdf5(array)
+            compression = {"compression": "gzip", "compression_opts": compression_level}
+            if compression_level == 0 or array.ndim == 0:
+                compression = {}
+            parent_group.create_dataset(key, data=array, **compression)
         else:
-            if value is None:
-                value = '__None__'
-            # Save the value as a dataset
-            # if key == 'lithological_matrix':
-            #     value = convert_string_array_for_hdf5(value)
-            #     dtype=h5py.string_dtype(encoding='utf-8')
-            elif key in ("state", "inc") and not isinstance(value, dict):
-                value=str(value)
-                dtype=h5py.string_dtype("utf-8")
-            else:
-                dtype = None
-            
-            # Detect if value is array-like
-            is_array = isinstance(value, (np.ndarray, list, tuple))
-                                
-            try:
-                if is_array:
-                    # Convert lists/tuples to np.ndarray
-                    value_arr = np.array(value) if not isinstance(value, np.ndarray) else value
-                    
-                    if value_arr.dtype.kind in {"U", "S", "O"}:
-                        dtype = h5py.string_dtype("utf-8")
-                        value_arr = value_arr.astype(str)
-                        
-                    if value_arr.dtype.kind == "U":
-                        value_arr = convert_string_array_for_hdf5(value_arr)
-                        dtype = None  # bytes dtype inferred automatically
-
-                        
-                    if compression_level == 0:
-                        parent_group.create_dataset(key, data=value_arr, dtype=dtype)
-                    else:
-                        parent_group.create_dataset(key, data=value_arr, dtype=dtype,
-                                                    compression='gzip',
-                                                    compression_opts=compression_level)
-                else:
-                    # Scalar values: no compression
-                    parent_group.create_dataset(key, data=value)
-            except TypeError as e:
-                print(f"Warning: Could not save key '{key}' with value type {type(value)}. Error: {e}")
+            parent_group.create_dataset(key, data=value)
 
 def convert_string_array_for_hdf5(string_array):
     """
@@ -898,5 +910,4 @@ def convert_string_array_for_hdf5(string_array):
     np.ndarray
         Byte-encoded array suitable for HDF5.
     """
-    shape = np.array(string_array).shape
-    return np.array([s.encode('utf-8') for s in np.array(string_array).flatten()]).reshape(shape)#, np.array(string_array.shape)
+    return np.char.encode(np.asarray(string_array, dtype=str), 'utf-8')

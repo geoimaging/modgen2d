@@ -5,6 +5,7 @@
 """Define a 2D lithological domain derived from obstruction (utility) data."""
                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        
 import numpy as np
+from scipy.interpolate import RegularGridInterpolator
 import modgen2d.general_functions as f
 import copy
 
@@ -34,7 +35,7 @@ class LithologicalDomain2DFromObstruction2D(LithologicalDomain2DReadOnly):
         Name of the lithological domain.
     gwt_depth : float or None
         Groundwater table depth.
-    lit_ids_expected : list[str]
+    lit_ids_expected : list of str
         Expected lithological identifiers.
     lm_type : str
         Lithological model generation method/type.
@@ -73,8 +74,8 @@ class LithologicalDomain2DFromObstruction2D(LithologicalDomain2DReadOnly):
         ----------
         obstruction2D_instance : Obstruction2D
             Obstruction dataset (e.g., utilities) to incorporate.
-        shift_ref2d_to_xy : array-like of shape (2,)
-            Coordinates [x, y] to shift the reference point of the obstruction data.
+        shift_ref2d_to_xy : array-like
+            Coordinates in ``(x, z)`` order to shift the obstruction reference point.
         feature_id : str, optional
             Prefix for labeling this obstruction in the lithological matrix.
             Must be <=8 characters, no underscores or numbers. Use 'def' for soil.
@@ -87,24 +88,25 @@ class LithologicalDomain2DFromObstruction2D(LithologicalDomain2DReadOnly):
             If obstruction2D_instance is improperly defined.
         """
         ## Do all checks.
-        if not GlobalSoilInterfaceConfig.get_config_status(self.interface_config_revision_id):
-            self.refresh() #Compute for new surface
-        
-        shift_ref2d_to_xy = np.asarray(shift_ref2d_to_xy)
-        if shift_ref2d_to_xy.shape != (2,):
-            raise ValueError("shift_ref2d_to_xy must have shape (2,)")
+        relative_position = np.array(shift_ref2d_to_xy, dtype=float, copy=True)
+        if relative_position.shape != (2,) or not np.isfinite(relative_position).all():
+            raise ValueError("shift_ref2d_to_xy must have shape (2,) and contain finite coordinates.")
 
         valid_prefix, msg = f.is_valid_feature_id(feature_id)
         if not valid_prefix:
             raise ValueError(msg)
+
+        if not GlobalSoilInterfaceConfig.get_config_status(self.interface_config_revision_id):
+            self.refresh()
         
         # Note utils_3d is already shifted
         obstruction2D_instance = copy.deepcopy(obstruction2D_instance)  #Makes sure the change in the object is local to this function only.
         assert obstruction2D_instance.shape is True, "obstruction2D_instance is not defined properly"
                 
         # Get y_shift_from_surfaceBoundaryConfig
-        y_shift_for_surface_adj = self._get_y_shift_adjusted_for_surface(shift_ref2d_to_xy)
-        shift_ref2d_to_xy[1] = (shift_ref2d_to_xy[1] + y_shift_for_surface_adj).item()
+        y_shift_for_surface_adj = self._get_y_shift_adjusted_for_surface(relative_position)
+        shift_ref2d_to_xy = relative_position.copy()
+        shift_ref2d_to_xy[1] += y_shift_for_surface_adj
         
         # Get Lithological Matrix from obstacle
         X, Z = np.meshgrid(self.domain.x_centers, self.domain.z_centers, indexing='ij')
@@ -139,7 +141,8 @@ class LithologicalDomain2DFromObstruction2D(LithologicalDomain2DReadOnly):
         
         obstruction2D_dict = {
             'obstruction_inst': obstruction2D_instance,
-            'shift_ref2d_to_xy': shift_ref2d_to_xy,        
+            'shift_ref2d_to_xy': shift_ref2d_to_xy,
+            'relative_shift_ref2d_to_xy': relative_position,
             'feature_id': feature_id,   
             'y_shift_for_surface_adj': y_shift_for_surface_adj,
         }  
@@ -160,44 +163,37 @@ class LithologicalDomain2DFromObstruction2D(LithologicalDomain2DReadOnly):
         """
         Refresh the lithological domain and reapply all obstruction datasets.
         """
-        init_lithological_matrix = self.lithological_matrix
-        
-        obstruction2d_dict_list = self.obstruction2d_dict_list
-        self.__init__(self.domain, self.name)
-        for obs in obstruction2d_dict_list:
-            self.add_obstruction2D(obs['obstruction_inst'], obs['shift_ref2d_to_xy'], obs['feature_id'])
-        
-        _warn_if_changed(self.lithological_matrix, init_lithological_matrix)
+        refreshed = type(self)(self.domain, self.name)
+        for obs in self.obstruction2d_dict_list:
+            refreshed.add_obstruction2D(
+                obs['obstruction_inst'], obs['relative_shift_ref2d_to_xy'], obs['feature_id'],
+            )
+        _warn_if_changed(
+            refreshed.lithological_matrix, self.lithological_matrix,
+            "Lithological obstruction positions changed after refreshing the surface.",
+        )
+        refreshed.gwt_depth = self.gwt_depth
+        refreshed.lit_order = self.lit_order
+        refreshed.init_domain = self.init_domain
+        self.__dict__.update(refreshed.__dict__)
         
     def _get_y_shift_adjusted_for_surface(self, shift_ref2d_to_xy):
-        ## Check if surface config changed after definition: All this is handled by redefining this class (in merged case.)
-        _, surface_interface = GlobalSoilInterfaceConfig.get_interface_instance().get_surface_and_subsurface_interfaces()
-        
-        ## Make sure domains dhs are consistent
-        if not (
-            len(self.domain.spans) == len(surface_interface.domain.spans)
-            and all(f.is_close(a, b) for a, b in zip(self.domain.spans,
-                                                surface_interface.domain.spans))
-        ):
+        surface_interface = GlobalSoilInterfaceConfig.get_interface_instance()
+        if surface_interface is None:
+            raise RuntimeError("Set the global soil interface before placing obstructions.")
+
+        if not np.allclose(self.domain.spans, surface_interface.domain.spans):
             raise ValueError(
-                "The domains' spans are not consistent. "
-                f"Lithological domain has spans {self.domain.spans}, "
-                f"while surface interface has {surface_interface.domain.spans}"
+                f"The lithological domain spans {self.domain.spans} differ from "
+                f"the surface interface spans {surface_interface.domain.spans}."
             )
-    
-        if all(f.is_close(a, b) for a, b in zip(self.domain.spans,
-                                                surface_interface.domain.spans)):
-            surface_interface.remesh_interface(self.domain.dhs[0], self.domain.dhs[1])
-    
-        # Find coord in surface_interface nearest to x_coord of .
-        surface_x_coords = surface_interface.domain.get_interface_x_centers
-        interp_ref_zs = f.remeshing_2D_matrix(x_old = surface_x_coords, x_new = [shift_ref2d_to_xy],
-                                    z_old = [1], z_new = [1], matrix_2d = surface_interface.interfaces_matrix, interp_method = surface_interface.remesh_interp_method)
 
-
-        # Find the x_coordinate
-        z_shift = interp_ref_zs[0]    
-        return z_shift
+        interpolate = RegularGridInterpolator(
+            (surface_interface.domain.get_interface_x_centers,),
+            surface_interface.interfaces_matrix[:, 0],
+            bounds_error=False, fill_value=None, method=surface_interface.remesh_interp_method,
+        )
+        return interpolate([[shift_ref2d_to_xy[0]]]).item()
 
     @classmethod
     def from_config(cls, config_dict):
@@ -228,5 +224,3 @@ class LithologicalDomain2DFromObstruction2D(LithologicalDomain2DReadOnly):
             raise ValueError(f"Unknown lm_type prefix: '{lm_type}'.")
         
         return super().from_config(config_dict)
-        
-        

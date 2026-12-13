@@ -6,14 +6,7 @@ domains, embedded utilities, and spatially correlated material properties.
 
 ## Installation
 
-ModGen2D requires Python 3.11 or later. Use Python 3.11 through 3.14 for
-a wheel-based installation. On Windows with Python 3.15, `h5py` currently
-requires a source build with HDF5 development libraries.
-
-Obstruction placement raises an error with NumPy 2.4 and later because
-those versions reject an implicit array-to-scalar conversion.
-
-Once ModGen2D v1.0.0 is published to PyPI, run the following command.
+ModGen2D requires Python 3.11 or later. Install the published package from PyPI.
 
 ```bash
 python -m pip install modgen2d
@@ -58,19 +51,24 @@ For class and method details, see the [API reference and documentation](https://
 ## Example notebooks
 
 Install JupyterLab in the same Python environment with `python -m pip install jupyterlab`.
-Run `jupyter lab` from the directory of the example you want to open so its
-helper modules and relative paths resolve.
+Use the notebook and its companion helper and data files from the same
+source checkout. For reproducible results, use the checkout matching your
+installed ModGen2D version. Open the notebook from its example directory in
+JupyterLab. The writer notebooks create `generated_h5_files/` there as needed.
 
 1. **Undrained shear strength.** Generate individual and batch geotechnical
-   models, export them to HDF5, and reload generated models in `load_models.ipynb`.
+   models and export them to HDF5. Run the batch notebook before opening
+   `load_models.ipynb`, which uses batch model 1.
    [Example 1 notebooks](https://github.com/geoimaging/modgen2d/tree/main/examples/example1_undrained_shear_strength)
 2. **Ground-penetrating radar.** Generate electromagnetic models with
-   conductivity and dielectric properties drawn using a bivariate generator.
-   The notebooks cover a detailed model and batch generation.
+   relative permittivity (`dc`) and electrical conductivity (`ec`, mS/m).
+   The detailed and batch notebooks use correlated material means and a
+   shared standardized spatial field. The source distribution's
+   `CHANGELOG.md` describes the corrections to the v1.0.0 notebooks.
    [Example 2 notebooks](https://github.com/geoimaging/modgen2d/tree/main/examples/example2_electromagnetic_model_GPR)
 3. **Large-scale geology.** Generate a larger geologic section with spatially
-   correlated shear-wave velocity. Its helper module also requires `fbm`,
-   which you can install with `python -m pip install fbm`.
+   correlated shear-wave velocity. For the helper's optional fractional
+   Brownian interface generator, install `fbm` with `python -m pip install fbm`.
    [Example 3 notebook](https://github.com/geoimaging/modgen2d/tree/main/examples/example3_large_geology)
 
 ## Citation

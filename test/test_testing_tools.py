@@ -73,7 +73,7 @@ class TestTestCaseAssertions(unittest.TestCase):
         with self.assertRaises(AssertionError):
             self.tc.assertArrayEqual([[np.nan, 2, 3, 4]], [[np.nan, 2, 3, 4]])
             
-        with self.assertRaises(np.core._exceptions._UFuncInputCastingError):
+        with self.assertRaisesRegex(TypeError, "Cannot cast ufunc 'equal'"):
             self.tc.assertArrayEqual([[1, 2.0, 3., 4]], np.array([[1, 2, 3, 4]]))
         
         self.tc.assertArrayEqual([1, 2, 3, 'a'], [1,2,3,'a'])

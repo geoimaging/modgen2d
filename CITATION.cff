@@ -7,8 +7,11 @@ authors:
     given-names: Sanish
   - family-names: Vantassel
     given-names: Joseph P.
-version: 1.0.0
-doi: 10.5281/zenodo.25102034
+version: 1.0.1
+identifiers:
+  - type: doi
+    value: 10.5281/zenodo.25102033
+    description: Concept DOI for the ModGen2D software archive.
 repository-code: "https://github.com/geoimaging/modgen2d"
 url: "https://github.com/geoimaging/modgen2d"
 license: GPL-3.0-only

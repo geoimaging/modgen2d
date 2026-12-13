@@ -7,3 +7,6 @@ MainProperty
    :members:
    :undoc-members:
    :show-inheritance:
+
+.. autoclass:: modgen2d.property_distribution.PropertyDistribution
+   :members:

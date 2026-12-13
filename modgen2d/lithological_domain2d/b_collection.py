@@ -23,7 +23,7 @@ class LithologicalDomain2DCollection:
     ----------
     interface_set_name : str
         Name assigned to the interface-derived lithological domain.
-    valid_feature_ids : list[str]
+    valid_feature_ids : list of str
         List of valid feature identifiers.
     """
     def __init__(self, valid_feature_ids, interface_set_name:str="def"):

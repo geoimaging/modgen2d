@@ -3,7 +3,7 @@ from .b_covdec import CovarianceDecompositionSimulator
 from .b_gstools import GSToolsSimulator
 
 import warnings
-import numpy as np
+from ..general_functions import restore_rng
 
 def load_simulator_from_config(config_dict):
     if not isinstance(config_dict, dict):
@@ -11,8 +11,6 @@ def load_simulator_from_config(config_dict):
     try:
         sim_type = config_dict['simulator_type_name']
         simulated_val_for_ignored_lit_property = config_dict['simulated_val_for_ignored_lit_property']
-        rng = np.random.default_rng()
-        rng.bit_generator.state = config_dict['rng_state']
     
         # Support both the current nested format for params and the previous flat format (thetas outside).
         if "params" in config_dict:
@@ -57,7 +55,10 @@ def load_simulator_from_config(config_dict):
             return GSToolsSimulator.from_config(processed_config_dict)
     
         # In case different sim_type, dont allow simulation.
-        obj = ConstantSimulator(simulated_val_for_ignored_lit_property=simulated_val_for_ignored_lit_property, rng=rng)
+        obj = ConstantSimulator(
+            simulated_val_for_ignored_lit_property=simulated_val_for_ignored_lit_property,
+            rng=restore_rng(config_dict['rng_state']),
+        )
         obj.allow_simulation = False
 
         msg = (
@@ -79,5 +80,4 @@ def load_simulator_from_config(config_dict):
         return obj
         
     except (KeyError, TypeError) as e:
-        raise ValueError(f"Invalid config dictionary: {e}")   
-    
+        raise ValueError(f"Invalid config dictionary: {e}")

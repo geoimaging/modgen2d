@@ -106,7 +106,7 @@ class MainPropertiesConfig:
 
         Returns
         -------
-        list[str]
+        list of str
             Registered main property names.
         """
         return list(self.main_properties.keys())

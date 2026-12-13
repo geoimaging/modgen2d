@@ -74,7 +74,6 @@ class GlobalSoilInterfaceConfig(metaclass=_StrictProtectedMeta):
         if not isinstance(discretized_interface2d_instance, DiscretizedInterfaces2DReadOnly):
             raise TypeError("discretized_interface2d_instance must be from subclass of DiscretizedInterfaces2D class.")
         
-        discretized_interface2d_instance._locked = False
         discretized_interface2d_instance.lock_interfaces()
         
         cls._discretized_interface2d_instance = discretized_interface2d_instance
@@ -105,8 +104,8 @@ class GlobalSoilInterfaceConfig(metaclass=_StrictProtectedMeta):
 
         Returns
         -------
-        DiscretizedInterface2D
-            current DiscretizedInterface2D instance.
+        DiscretizedInterfaces2DReadOnly or None
+            The active interface, if one has been configured.
         """
         return cls._discretized_interface2d_instance
 
