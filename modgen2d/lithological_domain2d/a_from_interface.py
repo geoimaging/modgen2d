@@ -40,7 +40,7 @@ class LithologicalDomain2D(LithologicalDomain2DReadOnly):
         Name of the lithological domain.
     gwt_depth : float or None
         Groundwater table depth.
-    lit_ids_expected : list[str]
+    lit_ids_expected : list of str
         Expected lithological identifiers.
     lm_type : str
         Lithological model generation method/type.
@@ -65,16 +65,17 @@ class LithologicalDomain2D(LithologicalDomain2DReadOnly):
         """
         self.name = name
         discretizedInterfaces2D_instance = GlobalSoilInterfaceConfig.get_interface_instance()
-        
-        if domain is not None:
+        if discretizedInterfaces2D_instance is None:
+            raise RuntimeError("Set the global soil interface before constructing lithology.")
+        if domain is None:
+            domain = discretizedInterfaces2D_instance.domain
+        else:
             if not discretizedInterfaces2D_instance.domain.is_equivalent(domain):
                 raise ValueError(f"Spans of interfaces [{discretizedInterfaces2D_instance.domain.spans}] and domain provided, [{domain.spans}], are not same.")
         
             discretizedInterfaces2D_instance = discretizedInterfaces2D_instance.remesh_interface(domain.dhs[0], domain.dhs[1])
         
         super().__init__(domain, name)
-        
-        discretizedInterfaces2D_instance = copy.deepcopy(discretizedInterfaces2D_instance)  #Makes sure the change in the object is local to this function only.
         
         start = 0 if discretizedInterfaces2D_instance.generate_surface else 1
         
@@ -258,8 +259,7 @@ def _layer_id_faster(discretizedInterfaces2D_instance:DiscretizedInterfaces2D):
     n_layers = discretizedInterfaces2D_instance.n_soil_layers
     
     # Ignore the two edges of interfaces_matrix; they serve only for remeshing and fall outside the model bounds.
-    processed_boundary = discretizedInterfaces2D_instance.interfaces_matrix
-    processed_boundary = processed_boundary[1:-1, :]
+    processed_boundary = discretizedInterfaces2D_instance.interfaces_matrix[1:-1, :].copy()
 
     spatial_z_ranges = discretizedInterfaces2D_instance.domain.z_centers
     
