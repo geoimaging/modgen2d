@@ -2,6 +2,7 @@ from scipy.ndimage import gaussian_filter
 import modgen2d as mg2d
 import modgen2d.general_functions as f
 import numpy as np
+import pandas as pd
 
 
 def add_features_from_pd(rng, main_property_instance, main_property_name, feature_id, pd_dataframe, cov_distribution = None, cov_type='cov'):
@@ -115,8 +116,6 @@ class FBMInterfaceGen(mg2d.interface.rough_interface_generator.AbstractRoughInte
     """
     Generate rough interfaces using fractional Brownian motion (fBM).
     """
-    from fbm import FBM  # Requires fbm only if user need to use FBMInterfaceGen #Lazyimport
-    
     def __init__(self, H, length, method, generate_surface:bool, roughness_multipliers:list):
         """
         Initialize the fractional Brownian motion interface generator.
@@ -153,6 +152,8 @@ class FBMInterfaceGen(mg2d.interface.rough_interface_generator.AbstractRoughInte
         numpy.ndarray
             Interface elevation matrix of shape ''(nx, n_interfaces)''.
         """
+        from fbm import FBM
+
         nx, _ = discretized_interface2d_instance.interfaces_matrix.shape
         n_soil_layers = discretized_interface2d_instance.n_soil_layers
         interfaces_matrix = np.zeros((nx, n_soil_layers))
@@ -242,5 +243,3 @@ class Discrete2ContinuousPDF(mg2d.random_generators.DiscreteChoice):
         new_p = new_p / np.sum(new_p)
         
         super().__init__(x = new_x_array, p = new_p, rng=rng)
-    
-    
