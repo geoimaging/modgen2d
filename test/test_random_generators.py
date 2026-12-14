@@ -115,6 +115,12 @@ class TestDomain2D(TestCase):
         self.assertRaises(ValueError, random_generators.LogUniform, np.nan, 2)
         self.assertRaises(ValueError, random_generators.LogUniform, 2,  np.nan)
 
+    def test_loguniform_preserves_finite_bounds_at_float_limits(self):
+        for bound in (np.nextafter(0.0, 1.0), np.finfo(float).max):
+            with self.subTest(bound=bound), np.errstate(over="raise", under="raise"):
+                generator = random_generators.LogUniform(bound, bound, rng=self.rng)
+                np.testing.assert_array_equal(generator.generate(10), bound)
+
     def test_normal_generate(self):
         mean = 1
         stdev = 3

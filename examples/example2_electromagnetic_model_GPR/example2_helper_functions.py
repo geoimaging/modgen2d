@@ -186,10 +186,19 @@ class CorrelatedUniformBivariateXLogY(mg2d.random_generators.RandomGeneratorAbst
             mean=[0, 0], cov=covariance, size=size, random_state=self.rng
         )
         uniform = norm.cdf(z).reshape(-1, 2)
-        x = self.u_low_x + (self.u_high_x - self.u_low_x) * uniform[:, 0]
+        try:
+            with np.errstate(over="raise", invalid="raise"):
+                x = self.u_low_x + (self.u_high_x - self.u_low_x) * uniform[:, 0]
+        except FloatingPointError as exc:
+            raise ValueError("The X bounds produce nonfinite samples.") from exc
+        if not np.isfinite(x).all():
+            raise ValueError("The X bounds produce nonfinite samples.")
         min_logy, max_logy = np.log10([self.u_low_logy, self.u_high_logy])
         logy = min_logy + (max_logy - min_logy) * uniform[:, 1]
-        return np.column_stack((x, 10 ** logy))
+        # Keep the inverse transform within its finite bounds at float limits.
+        with np.errstate(over="ignore", under="ignore"):
+            y = np.clip(10 ** logy, self.u_low_logy, self.u_high_logy)
+        return np.column_stack((x, y))
 
 
 class Discrete2ContinuousPDF(mg2d.random_generators.DiscreteChoice):

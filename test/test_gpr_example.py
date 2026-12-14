@@ -76,7 +76,7 @@ def test_gpr_bivariate_uses_supplied_generator(helper):
 
 def test_gpr_bivariate_correlation_targets_log_conductivity(helper):
     generator = helper.CorrelatedUniformBivariateXLogY(
-        20, 30, 0.1, 1, 0.78, np.random.default_rng(17)
+        20, 30, 0.1, 1, 0.78, np.random.default_rng(17), correlation_type="pearson"
     )
     dc, ec = generator.generate(100_000).T
     log_ec = np.log10(ec)
@@ -87,6 +87,61 @@ def test_gpr_bivariate_correlation_targets_log_conductivity(helper):
     assert np.mean(log_ec) == pytest.approx(-0.5, abs=0.005)
     assert np.var(log_ec) == pytest.approx(1 / 12, abs=0.002)
     assert np.corrcoef(dc, log_ec)[0, 1] == pytest.approx(0.78, abs=0.008)
+
+
+def test_gpr_bivariate_defaults_to_gaussian_correlation(helper):
+    generator = helper.CorrelatedUniformBivariateXLogY
+    default = generator(20, 30, 0.1, 1, 0.78, np.random.default_rng(17))
+    gaussian = generator(20, 30, 0.1, 1, 0.78, np.random.default_rng(17), correlation_type="gaussian")
+    assert default.correlation_type == "gaussian"
+    np.testing.assert_array_equal(default.generate(100), gaussian.generate(100))
+
+
+@pytest.mark.parametrize("mode", ["gaussian", "pearson"])
+@pytest.mark.parametrize("coefficient", [-0.999, -0.65, 0.0, 0.78, 0.999])
+def test_gpr_bivariate_empirical_correlation_for_each_mode(helper, mode, coefficient):
+    generator = helper.CorrelatedUniformBivariateXLogY(
+        20, 30, 0.1, 1, coefficient, np.random.default_rng(274), correlation_type=mode
+    )
+    dc, ec = generator.generate(100_000).T
+    expected = 6 * np.arcsin(coefficient / 2) / np.pi if mode == "gaussian" else coefficient
+    assert np.corrcoef(dc, np.log10(ec))[0, 1] == pytest.approx(expected, abs=0.008)
+
+
+@pytest.mark.parametrize("mode", ["gaussian", "pearson"])
+@pytest.mark.parametrize("bounds,constant_axis,constant", [
+    ((20, 20, 0.1, 1), 0, 20), ((20, 30, 0.01, 0.01), 1, 0.01),
+])
+def test_gpr_bivariate_constant_marginal_preserves_other_draws(helper, mode, bounds, constant_axis, constant):
+    generator = helper.CorrelatedUniformBivariateXLogY(
+        *bounds, 0.78, np.random.default_rng(17), correlation_type=mode
+    )
+    samples = generator.generate(1_000)
+    assert np.isfinite(samples).all()
+    np.testing.assert_array_equal(samples[:, constant_axis], constant)
+    assert np.ptp(samples[:, 1 - constant_axis]) > 0
+
+
+def test_gpr_bivariate_rejects_unknown_correlation_mode(helper):
+    with pytest.raises(ValueError, match="correlation_type"):
+        helper.CorrelatedUniformBivariateXLogY(20, 30, 0.1, 1, 0.78, correlation_type="rank")
+
+
+def test_gpr_bivariate_produces_a_finite_y_at_the_float_limit(helper):
+    maximum = np.finfo(float).max
+    generator = helper.CorrelatedUniformBivariateXLogY(
+        20, 30, maximum, maximum, 0.78, np.random.default_rng(17)
+    )
+    with np.errstate(over="raise"):
+        np.testing.assert_array_equal(generator.generate(10)[:, 1], maximum)
+
+
+def test_gpr_bivariate_reports_overflowing_x_range(helper):
+    generator = helper.CorrelatedUniformBivariateXLogY(
+        -1e308, 1e308, 0.1, 1, 0.78, np.random.default_rng(17)
+    )
+    with pytest.raises(ValueError, match="X bounds produce nonfinite samples"):
+        generator.generate(10)
 
 
 @pytest.mark.parametrize(

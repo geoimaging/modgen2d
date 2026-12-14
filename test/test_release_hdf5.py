@@ -419,6 +419,29 @@ def test_serialization_distinguishes_types_with_legacy_sentinel_text(tmp_path):
         assert mg.load_dict_from_hdf5(saved) == data
 
 
+@pytest.mark.parametrize("damaged", ["not_hdf5", "truncated", "missing_configuration"])
+def test_invalid_hdf5_preserves_active_interface(tmp_path, damaged):
+    collection = make_collection()
+    active_interface = mg.GlobalSoilInterfaceConfig.get_interface_instance()
+    path = tmp_path / "damaged.h5"
+    if damaged == "missing_configuration":
+        with h5py.File(path, "w") as saved:
+            saved.create_dataset("unrelated", data=[1])
+        with pytest.raises(ValueError, match="no restorable ModGen2D model configuration"):
+            mg.read_hdf5_file(path)
+    else:
+        if damaged == "truncated":
+            collection.save_to_hdf5(path)
+            with path.open("rb") as saved:
+                header = saved.read(64)
+            path.write_bytes(header)
+        else:
+            path.write_bytes(b"not an HDF5 file")
+        with pytest.raises(OSError):
+            mg.read_hdf5_file(path)
+    assert mg.GlobalSoilInterfaceConfig.get_interface_instance() is active_interface
+
+
 def test_failed_save_preserves_previous_hdf5_file(tmp_path):
     collection = make_collection()
     collection.simulate_property_profile("strength")
