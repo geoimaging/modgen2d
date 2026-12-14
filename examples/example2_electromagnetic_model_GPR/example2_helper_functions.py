@@ -130,14 +130,19 @@ def simulate_gpr_profiles(collection):
 class CorrelatedUniformBivariateXLogY(mg2d.random_generators.RandomGeneratorAbstract):
     """Draw paired values with uniform X and uniform log10(Y).
 
-    `r_x_logy` is the target Pearson correlation of X with log10(Y),
-    provided both marginals vary. The Gaussian copula uses latent
-    correlation `2 * sin(pi * r_x_logy / 6)` to achieve that target.
-    The correlation of a constant marginal is undefined. The optional
-    NumPy generator controls SciPy's draws.
+        The interpretation of `r_x_logy` depends on `correlation_type`:
+
+        - "gaussian" (default): `r_x_logy` is the latent Gaussian copula
+        correlation, preserving the original implementation.
+        - "pearson": `r_x_logy` is the target Pearson correlation between
+        X and log10(Y). The latent Gaussian correlation is calibrated as
+        `2 * sin(pi * r_x_logy / 6)`.
+
+        Pearson correlation is undefined when either marginal is constant.
+        The optional NumPy generator controls SciPy's random draws.
     """
 
-    def __init__(self, u_low_x, u_high_x, u_low_logy, u_high_logy, r_x_logy, rng=None):
+    def __init__(self, u_low_x, u_high_x, u_low_logy, u_high_logy, r_x_logy, rng=None, correlation_type="gaussian"):
         super().__init__(rng)
         if not np.isfinite((u_low_x, u_high_x, u_low_logy, u_high_logy)).all():
             raise ValueError("Both sets of bounds must be finite.")
@@ -150,28 +155,50 @@ class CorrelatedUniformBivariateXLogY(mg2d.random_generators.RandomGeneratorAbst
         if not -1 <= r_x_logy <= 1:
             raise ValueError("Correlation coefficient must be between -1 and 1.")
 
+        if correlation_type not in ("gaussian", "pearson"):
+            raise ValueError(
+                "correlation_type must be 'gaussian' or 'pearson'."
+            )
+
         self.u_low_x = u_low_x
         self.u_high_x = u_high_x
         self.u_low_logy = u_low_logy
         self.u_high_logy = u_high_logy
         self.r_x_logy = r_x_logy
-
+        self.correlation_type = correlation_type
+        
     def generate(self, size=1):
         if not isinstance(size, Integral):
             raise TypeError("size must be an integer.")
         if size < 0:
             raise ValueError("size must be nonnegative.")
 
-        latent_correlation = 2 * np.sin(np.pi * self.r_x_logy / 6)
-        covariance = [[1, latent_correlation], [latent_correlation, 1]]
+        if self.correlation_type == "pearson":
+            latent_correlation = 2 * np.sin(np.pi * self.r_x_logy / 6)
+        else:
+            latent_correlation = self.r_x_logy
+
+        covariance = [
+            [1, latent_correlation],
+            [latent_correlation, 1],
+        ]
         z = multivariate_normal.rvs(
             mean=[0, 0], cov=covariance, size=size, random_state=self.rng
         )
         uniform = norm.cdf(z).reshape(-1, 2)
-        x = self.u_low_x + (self.u_high_x - self.u_low_x) * uniform[:, 0]
+        try:
+            with np.errstate(over="raise", invalid="raise"):
+                x = self.u_low_x + (self.u_high_x - self.u_low_x) * uniform[:, 0]
+        except FloatingPointError as exc:
+            raise ValueError("The X bounds produce nonfinite samples.") from exc
+        if not np.isfinite(x).all():
+            raise ValueError("The X bounds produce nonfinite samples.")
         min_logy, max_logy = np.log10([self.u_low_logy, self.u_high_logy])
         logy = min_logy + (max_logy - min_logy) * uniform[:, 1]
-        return np.column_stack((x, 10 ** logy))
+        # Keep the inverse transform within its finite bounds at float limits.
+        with np.errstate(over="ignore", under="ignore"):
+            y = np.clip(10 ** logy, self.u_low_logy, self.u_high_logy)
+        return np.column_stack((x, y))
 
 
 class Discrete2ContinuousPDF(mg2d.random_generators.DiscreteChoice):

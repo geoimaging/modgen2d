@@ -9,6 +9,7 @@
 - Fix remesh origins and vertical spacing, reverse erosion, one-layer anomaly placement, repeated anomaly refresh, coordinate input mutation, and shape overlays.
 - Raise clear errors for invalid sampling and clipping parameters, nonfinite coordinates and fields, and duplicate coordinates in stochastic CMD.
 - Require `numpy.random.Generator` or `None` for distribution RNGs. Reject nonfinite numeric constants and continue to accept string material labels.
+- Keep log-uniform samples within their supplied finite bounds, including at floating-point limits.
 
 ### API behavior
 
@@ -21,7 +22,7 @@
 ### Scientific-output corrections
 
 - Both ground-penetrating radar notebooks use `dc` for relative permittivity and `ec` for conductivity in mS/m. They reuse the same standardized spatial field for both properties and seed the bivariate material draws.
-- The bivariate helper calibrates the latent Gaussian correlation for the requested Pearson correlation of relative permittivity and log10 conductivity when both marginals vary. The prescribed marginal ranges are retained. Corrected example outputs differ from v1.0.0 outputs. Exact reproduction of submitted manuscript Figure 11 remains unverified.
+- The bivariate helper uses the supplied NumPy generator and keeps `correlation_type="gaussian"` as its default. The notebooks use a latent Gaussian coefficient of 0.78. Callers can opt in to `correlation_type="pearson"` to target the Pearson correlation of X and log10(Y) when both vary. Corrected units, material mapping, and seeded draws change example results from v1.0.0. Exact reproduction of submitted manuscript Figure 11 remains unverified.
 
 ### Documentation and packaging
 

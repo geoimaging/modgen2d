@@ -99,7 +99,7 @@ class Constant(RandomGeneratorAbstract):
     
     Parameters
     ----------
-    val : number or str
+    val : numbers.Number or str
         Value to return. Numeric values must be finite. Strings can be used
         as material labels.
     rng : numpy.random.Generator, optional
@@ -244,7 +244,10 @@ class LogUniform(Uniform):
         single_value = size is None
         size = (1,) if single_value else size
 
-        gen = 10 ** self.rng.uniform(np.log10(self.low), np.log10(self.high), size=size)
+        log_samples = self.rng.uniform(np.log10(self.low), np.log10(self.high), size=size)
+        # Round-off in the inverse transform can cross the bounds at float limits.
+        with np.errstate(over="ignore", under="ignore"):
+            gen = np.clip(10 ** log_samples, self.low, self.high)
         gen = np.array(gen.tolist(), dtype=object)  
 
         return gen[0] if single_value else gen
